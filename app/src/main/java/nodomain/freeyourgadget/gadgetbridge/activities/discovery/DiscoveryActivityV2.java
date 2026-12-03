@@ -739,8 +739,10 @@ public class DiscoveryActivityV2 extends AbstractGBActivity implements AdapterVi
                 return;
             }
             if (coordinator.getBondingStyle() == DeviceCoordinator.BONDING_STYLE_LAZY) {
-                LOG.info("No bonding needed, according to coordinator, so connecting right away");
-                BondingUtil.connectThenComplete(this, deviceCandidate);
+                LOG.info("Connect-first pairing, according to coordinator, so adopting and connecting");
+                // Persist the device before the first connect. For connect-first pairing the bond
+                // is established during that connect, and a failed attempt must not lose the device.
+                BondingUtil.adoptThenConnect(this, deviceCandidate);
                 return;
             }
 

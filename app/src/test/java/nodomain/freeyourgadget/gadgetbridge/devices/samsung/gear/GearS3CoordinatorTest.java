@@ -1,0 +1,24 @@
+package nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+
+import org.junit.Test;
+
+import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
+
+public class GearS3CoordinatorTest {
+    private final GearS3Coordinator coordinator = new GearS3Coordinator();
+
+    @Test
+    public void firstConnectionIsAllowedToEstablishTheRequiredBond() {
+        // BONDING_STYLE_NONE aborts the system pairing request, so an unbonded Gear could never
+        // complete initial setup. Lazy/connect-first pairing lets the secure SAP RFCOMM connect
+        // create the BR/EDR bond and then continues with the SAP handshake on the same link.
+        assertEquals(DeviceCoordinator.BONDING_STYLE_LAZY, coordinator.getBondingStyle());
+        assertEquals(DeviceCoordinator.ConnectionType.BT_CLASSIC, coordinator.getConnectionType());
+        assertNull(coordinator.getPairingActivity());
+        assertFalse(coordinator.suggestUnbindBeforePair());
+    }
+}

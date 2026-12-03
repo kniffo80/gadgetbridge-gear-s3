@@ -51,15 +51,20 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
 
     @Override
     public int getBondingStyle() {
-        // Milestone 1 adopts the existing BR/EDR bond. Do not send a dual-mode Gear through
-        // CompanionDeviceManager's BLE-address association flow: its LE address differs from
-        // the Classic address used by the SAP RFCOMM socket.
-        return BONDING_STYLE_NONE;
+        // The SAP RFCOMM socket is secure, so the first connection makes Android establish the
+        // required BR/EDR bond (and the watch shows its passkey prompt). Connect-first pairing
+        // keeps the resulting link for the SAP handshake, which lets a factory-reset/unbonded Gear
+        // be set up from Gadgetbridge without Samsung's companion app.
+        //
+        // Do not use BONDING_STYLE_NONE here: BluetoothPairingRequestReceiver aborts pairing
+        // requests for such devices, leaving the Gear unbonded and the SAP connect failing.
+        return BONDING_STYLE_LAZY;
     }
 
     @Override
     public boolean suggestUnbindBeforePair() {
-        // The existing BR/EDR bond is required for the SAP RFCOMM connection.
+        // An existing bond is usable as-is; if there is none, the connect-first pairing above
+        // establishes one. Do not force users to unpair first.
         return false;
     }
 
