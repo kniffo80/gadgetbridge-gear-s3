@@ -351,6 +351,14 @@ public class ServiceDeviceSupport implements DeviceSupport {
     }
 
     @Override
+    public void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
+        if (checkBusy("fetch activity data")) {
+            return;
+        }
+        delegate.onFetchRecordedData(dataTypes, autoFetch);
+    }
+
+    @Override
     public void onReboot() {
         if (checkBusy("reboot")) {
             return;

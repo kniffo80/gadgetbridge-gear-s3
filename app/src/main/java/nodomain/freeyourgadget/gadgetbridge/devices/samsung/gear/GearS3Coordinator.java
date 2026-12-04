@@ -100,9 +100,9 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
 
     @Override
     public boolean supportsDataFetching(@NonNull final GBDevice device) {
-        // Host-triggered CommonSync is not implemented. Do not expose
-        // a refresh action that cannot initiate a new watch sync while idle.
-        return false;
+        // onFetchRecordedData performs a controlled reconnect; the watch re-runs its health
+        // negotiation on the fresh link and starts CommonSync, so refresh can pull new data.
+        return true;
     }
 
     @Override

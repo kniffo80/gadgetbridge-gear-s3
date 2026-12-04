@@ -73,7 +73,7 @@ public class GBAutoFetchReceiver extends BroadcastReceiver {
                 }
 
                 LOG.debug("Auto-fetching from {}", device);
-                GBApplication.deviceService(device).onFetchRecordedData(RecordedDataTypes.TYPE_SYNC);
+                GBApplication.deviceService(device).onFetchRecordedData(RecordedDataTypes.TYPE_SYNC, true);
 
                 devicePrefs.getPreferences().edit()
                         .putLong(PREF_AUTO_FETCH_LAST_TIME, now)

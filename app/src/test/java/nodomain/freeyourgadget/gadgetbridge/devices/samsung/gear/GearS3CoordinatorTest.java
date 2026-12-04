@@ -3,10 +3,12 @@ package nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 
 public class GearS3CoordinatorTest {
     private final GearS3Coordinator coordinator = new GearS3Coordinator();
@@ -20,5 +22,6 @@ public class GearS3CoordinatorTest {
         assertEquals(DeviceCoordinator.ConnectionType.BT_CLASSIC, coordinator.getConnectionType());
         assertNull(coordinator.getPairingActivity());
         assertFalse(coordinator.suggestUnbindBeforePair());
+        assertTrue(coordinator.supportsDataFetching(org.mockito.Mockito.mock(GBDevice.class)));
     }
 }

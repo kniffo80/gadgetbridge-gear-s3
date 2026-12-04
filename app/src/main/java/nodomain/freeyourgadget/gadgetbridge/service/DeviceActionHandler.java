@@ -121,7 +121,8 @@ public class DeviceActionHandler {
             }
             case ACTION_FETCH_RECORDED_DATA: {
                 final int dataTypes = intentCopy.getIntExtra(EXTRA_RECORDED_DATA_TYPES, 0);
-                deviceSupport.onFetchRecordedData(dataTypes);
+                final boolean autoFetch = intentCopy.getBooleanExtra(EXTRA_AUTO_FETCH, false);
+                deviceSupport.onFetchRecordedData(dataTypes, autoFetch);
                 break;
             }
             case ACTION_FIND_DEVICE: {

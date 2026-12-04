@@ -49,7 +49,7 @@ public class SapPedometerSecureEncoderTest {
     }
 
     @Test
-    public void managerResponseReportsAbsentSamsungHealthTruthfully() throws Exception {
+    public void managerResponseUsesCompatibleVersionWhenSamsungHealthIsAbsent() throws Exception {
         final Context context = mock(Context.class);
         final PackageManager packageManager = mock(PackageManager.class);
         when(context.getPackageManager()).thenReturn(packageManager);
@@ -58,9 +58,24 @@ public class SapPedometerSecureEncoderTest {
 
         final JSONObject response = new JSONObject(new String(
                 SapPedometerCapabilityResponse.managerResponseJson(context), StandardCharsets.UTF_8));
-        assertEquals(-1L, response.getLong("health_version"));
-        assertEquals("uninstalled", response.getString("status"));
+        assertEquals(SapPedometerCapabilityResponse.COMPATIBLE_SAMSUNG_HEALTH_VERSION,
+                response.getLong("health_version"));
+        assertEquals("installed", response.getString("status"));
         verify(packageManager).getPackageInfo(SapPedometerCapabilityResponse.SAMSUNG_HEALTH_PACKAGE, 0);
+    }
+
+    @Test
+    public void richResponseUsesCompatibleVersionWhenSamsungHealthIsAbsent() throws Exception {
+        final Context context = mock(Context.class);
+        final PackageManager packageManager = mock(PackageManager.class);
+        when(context.getPackageManager()).thenReturn(packageManager);
+        when(packageManager.getPackageInfo(eq(SapPedometerCapabilityResponse.SAMSUNG_HEALTH_PACKAGE), eq(0)))
+                .thenThrow(new PackageManager.NameNotFoundException());
+
+        final JSONObject response = new JSONObject(new String(
+                SapPedometerCapabilityResponse.richResponseJson(context), StandardCharsets.UTF_8));
+        assertEquals(SapPedometerCapabilityResponse.COMPATIBLE_SAMSUNG_HEALTH_VERSION,
+                response.getLong("shealth_version"));
     }
 
     @Test

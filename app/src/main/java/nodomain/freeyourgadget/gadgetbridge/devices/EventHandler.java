@@ -117,6 +117,14 @@ public interface EventHandler {
 
     void onFetchRecordedData(int dataTypes);
 
+    /**
+     * Variant used by scheduled/automatic fetches. Devices that need disruptive recovery for a
+     * user-initiated refresh can suppress that recovery for background auto-fetch.
+     */
+    default void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
+        onFetchRecordedData(dataTypes);
+    }
+
     void onReboot();
 
     void onFactoryReset();

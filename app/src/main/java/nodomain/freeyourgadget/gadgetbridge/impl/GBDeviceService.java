@@ -395,6 +395,14 @@ public class GBDeviceService implements DeviceService {
     }
 
     @Override
+    public void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
+        Intent intent = createIntent().setAction(ACTION_FETCH_RECORDED_DATA)
+                .putExtra(EXTRA_RECORDED_DATA_TYPES, dataTypes)
+                .putExtra(EXTRA_AUTO_FETCH, autoFetch);
+        invokeService(intent);
+    }
+
+    @Override
     public void onReboot() {
         Intent intent = createIntent().setAction(ACTION_REBOOT);
         invokeService(intent);

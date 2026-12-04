@@ -19,11 +19,19 @@ public final class SapPedometerCapabilityResponse {
     public static final String RICH_REQUEST = "com.samsung.wearable.app.shealth.REQUEST_CAPABILITY";
     public static final String RICH_RESPONSE = "com.samsung.android.app.shealth.RESPONSE_CAPABILITY";
 
+    /**
+     * Samsung Health version code advertised to the watch when the real app is absent.
+     * Gadgetbridge implements the phone side of the API999 sync itself. A negative version
+     * makes the Gear treat health sync as unavailable and it never starts CommonSync, so the
+     * watch-facing capability response uses this compatible version instead.
+     */
+    public static final long COMPATIBLE_SAMSUNG_HEALTH_VERSION = 7006011L;
+
     private SapPedometerCapabilityResponse() { }
 
     public static byte[] managerResponseJson(final Context context) {
         try {
-            final long healthVersion = samsungHealthVersionCode(context);
+            final long healthVersion = watchHealthVersion(context);
             final JSONObject response = new JSONObject();
             response.put("capability_type", RESPONSE);
             response.put("gear_plugin_version", 0);
@@ -31,12 +39,18 @@ public final class SapPedometerCapabilityResponse {
             response.put("os", "android");
             response.put("receiver", "wearable");
             response.put("sender", "wearable_manager");
-            response.put("status", healthVersion > 0 ? "installed" : "uninstalled");
+            response.put("status", "installed");
             // Samsung's three true message_feature claims are not Gadgetbridge capabilities.
             return response.toString().getBytes(StandardCharsets.UTF_8);
         } catch (final JSONException e) {
             throw new IllegalStateException("Unable to encode health manager capability response", e);
         }
+    }
+
+    /** Version advertised to the watch; falls back when Samsung Health is not installed. */
+    public static long watchHealthVersion(final Context context) {
+        final long installed = samsungHealthVersionCode(context);
+        return installed > 0 ? installed : COMPATIBLE_SAMSUNG_HEALTH_VERSION;
     }
 
     /**
@@ -53,7 +67,7 @@ public final class SapPedometerCapabilityResponse {
             response.put("message_type", RICH_RESPONSE);
             response.put("sender", "shealth");
             response.put("receiver", "wearable");
-            response.put("shealth_version", samsungHealthVersionCode(context));
+            response.put("shealth_version", watchHealthVersion(context));
             response.put("protocol_version", 4.51);
             response.put("config", config);
             return response.toString().getBytes(StandardCharsets.UTF_8);

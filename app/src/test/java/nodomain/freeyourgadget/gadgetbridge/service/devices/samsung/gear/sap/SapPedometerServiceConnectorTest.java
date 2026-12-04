@@ -36,6 +36,30 @@ public class SapPedometerServiceConnectorTest {
     }
 
     @Test
+    public void acceptsPeerInitiatedApi999SessionAfterCapabilityExchange() {
+        final SapPedometerServiceConnector connector = new SapPedometerServiceConnector(configured(), new FixedRandom(312));
+        final SapServiceConnectionRequest request = new SapServiceConnectionRequest(0x4567, 0x5678,
+                SapPedometerServiceRegistration.PROFILE, Collections.singletonList(
+                new SapServiceConnectionRequest.Session(615, 999, new SapQosDescriptor(4, 0, 0), 0)));
+
+        final SapServiceConnectionResponse response = connector.handlePeerRequest(request, Collections.emptySet());
+
+        assertEquals(SapServiceConnectionResponse.STATUS_SUCCESS, response.getStatus());
+        assertEquals(Collections.singletonList(615), response.getSessionIds());
+        assertEquals(SapPedometerServiceConnector.State.ESTABLISHED, connector.getState());
+        assertTrue(connector.isApplicationSession(615));
+        final SapServiceConnectionTermination termination = connector.createTermination();
+        assertEquals(0x5678, termination.getAcceptorComponentId());
+        assertEquals(0x4567, termination.getInitiatorComponentId());
+
+        final SapServiceConnectionResponse collision = connector.handlePeerRequest(request, Collections.emptySet());
+        assertEquals(SapServiceConnectionResponse.STATUS_REJECTED, collision.getStatus());
+        connector.handleTerminationResponse(new SapServiceConnectionTerminationResponse(0x4567, 0x5678,
+                SapPedometerServiceRegistration.PROFILE, SapServiceConnectionTerminationResponse.STATUS_SUCCESS));
+        assertEquals(SapPedometerServiceConnector.State.IDLE, connector.getState());
+    }
+
+    @Test
     public void terminatesOnlyTheEstablishedDynamicPedometerService() {
         final SapPedometerServiceConnector connector = new SapPedometerServiceConnector(configured(), new FixedRandom(312));
         connector.createRequest(Collections.emptySet());
@@ -43,8 +67,8 @@ public class SapPedometerServiceConnectorTest {
                 SapPedometerServiceRegistration.PROFILE, 0, Collections.singletonList(313)));
 
         final SapServiceConnectionTermination termination = connector.createTermination();
-        assertEquals(0x5678, termination.getAcceptorComponentId());
-        assertEquals(0x4567, termination.getInitiatorComponentId());
+        assertEquals(0x4567, termination.getAcceptorComponentId());
+        assertEquals(0x5678, termination.getInitiatorComponentId());
         assertEquals(SapPedometerServiceConnector.State.TERMINATING, connector.getState());
 
         connector.handleTerminationResponse(new SapServiceConnectionTerminationResponse(0x4567, 0x5678,

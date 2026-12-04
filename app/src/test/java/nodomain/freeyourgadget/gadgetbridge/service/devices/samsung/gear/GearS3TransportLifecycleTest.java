@@ -14,11 +14,15 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.model.BatteryState;
+import nodomain.freeyourgadget.gadgetbridge.model.RecordedDataTypes;
 import nodomain.freeyourgadget.gadgetbridge.service.btbr.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.SapCalendarCodec;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.SapCalendarRangeSet;
@@ -60,6 +64,22 @@ public class GearS3TransportLifecycleTest {
     @After
     public void cleanup() {
         support.dispose();
+    }
+
+    @Test
+    public void scheduledAutoFetchDoesNotReconnect() {
+        support.onFetchRecordedData(RecordedDataTypes.TYPE_SYNC, true);
+        verify(support, never()).disconnect();
+    }
+
+    @Test
+    public void watchInfoBatteryUpdatesTheDevice() throws Exception {
+        final Map<String, Object> fields = new HashMap<>();
+        fields.put("battery_level", 42);
+        invoke("applyWatchBattery", new Class<?>[]{Map.class}, fields);
+        verify(device).setBatteryLevel(42, 0);
+        verify(device).setBatteryState(BatteryState.BATTERY_NORMAL, 0);
+        verify(device).sendDeviceUpdateIntent(support.getContext());
     }
 
     @Test
