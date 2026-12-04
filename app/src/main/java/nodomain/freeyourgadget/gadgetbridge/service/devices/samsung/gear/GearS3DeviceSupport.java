@@ -3313,6 +3313,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         if (SapHostManagerApplication.STATUS_EXCHANGE_DONE.equals(message.getMessageId())) {
             LOG.info("Gear S3 Host Manager mgr_status_exchange_done received: result={} reason={}",
                     message.getJson().opt("result"), message.getJson().opt("reason"));
+            // A factory-reset Gear stays in its first-run setup wizard until the host confirms
+            // that the EULA step is done. Samsung's Gear Manager sends this here as well; without
+            // it the watch keeps showing "check your phone to complete setup" and disconnects.
+            startHostManagerSetupWizardEulaFinished();
             startHostManagerReadyForRestoreRequest();
             return;
         }
@@ -3377,6 +3381,18 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 hostManagerAcceptor.getApplicationSessionId(), frame.isCompressed() ? "14" : "04",
                 frame.getLogicalLength(), frame.getProtectedLength(), frame.getSequence());
         createTransactionBuilder("gearS3HostManagerHostStatusResponse").write(encoded).queue();
+    }
+
+    private void startHostManagerSetupWizardEulaFinished() {
+        final byte[] body = hostManagerApplication.createSetupWizardEulaFinishedRequest(bluetoothAddressString());
+        if (body == null) return;
+        final SapPostAuthRecord record = new SapPostAuthRecord(new SapTransportHeader(0, 0,
+                hostManagerAcceptor.getApplicationSessionId(), 0), body);
+        final byte[] encoded = SapPostAuthRecordCodec.encode(record);
+        LOG.info("Gear S3 Host Manager TX mgr_setupwizard_eula_finished_req: session={}",
+                hostManagerAcceptor.getApplicationSessionId());
+        LOG.debug("Gear S3 Host Manager TX mgr_setupwizard_eula_finished_req wire={}", GB.hexdump(encoded));
+        createTransactionBuilder("gearS3HostManagerEulaFinished").write(encoded).queue();
     }
 
     private void startHostManagerReadyForRestoreRequest() {

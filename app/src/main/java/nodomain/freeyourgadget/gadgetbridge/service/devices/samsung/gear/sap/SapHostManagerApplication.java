@@ -27,6 +27,7 @@ public final class SapHostManagerApplication {
     public static final String HOST_STATUS_REQUEST = "mgr_host_status_req";
     public static final String HOST_STATUS_RESPONSE = "mgr_host_status_res";
     public static final String STATUS_EXCHANGE_DONE = "mgr_status_exchange_done";
+    public static final String SETUP_WIZARD_EULA_FINISHED_REQUEST = "mgr_setupwizard_eula_finished_req";
     public static final String READY_FOR_RESTORE_REQUEST = "mgr_wearable_ready_for_restore_req";
     public static final String READY_FOR_RESTORE_RESPONSE = "mgr_wearable_ready_for_restore_res";
     public static final String DATA_NETWORK_REQUEST = "mgr_datanetwork_req";
@@ -61,6 +62,7 @@ public final class SapHostManagerApplication {
     private boolean watchInfoRequestSent;
     private boolean wearableStatusRequestSent;
     private boolean hostStatusResponseSent;
+    private boolean setupWizardEulaFinishedRequestSent;
     private boolean readyForRestoreRequestSent;
     private WatchInfoResponse watchInfoResponse;
     private WearableStatusResponse wearableStatusResponse;
@@ -200,6 +202,25 @@ public final class SapHostManagerApplication {
                 cipher.getTxSequence() - 1);
     }
 
+    /**
+     * Completes the watch's first-run setup wizard. Without this message a factory-reset Gear
+     * stays on "check your phone to complete setup" and eventually drops the connection, even
+     * though the SAP link itself is up. Samsung's Gear Manager sends this after the status
+     * exchange; there is no separate EULA UI in Gadgetbridge.
+     */
+    public byte[] createSetupWizardEulaFinishedRequest(final String btMac) {
+        if (setupWizardEulaFinishedRequestSent) return null;
+        if (state.ordinal() < State.HOST_STATUS_COMPLETE.ordinal()) {
+            throw new IllegalStateException("Cannot send Host Manager EULA completion in state " + state);
+        }
+        requireString(btMac, "btMac");
+        final String json = "{\"btMac\":" + quote(btMac)
+                + ",\"msgId\":" + quote(SETUP_WIZARD_EULA_FINISHED_REQUEST)
+                + ",\"isOld\":1}";
+        setupWizardEulaFinishedRequestSent = true;
+        return encodeClear(json);
+    }
+
     public byte[] createReadyForRestoreRequest(final String deviceId) {
         if (readyForRestoreRequestSent) return null;
         requireState(State.HOST_STATUS_COMPLETE, "ready-for-restore request");
@@ -292,6 +313,7 @@ public final class SapHostManagerApplication {
         watchInfoRequestSent = false;
         wearableStatusRequestSent = false;
         hostStatusResponseSent = false;
+        setupWizardEulaFinishedRequestSent = false;
         readyForRestoreRequestSent = false;
         watchInfoResponse = null;
         wearableStatusResponse = null;
@@ -303,6 +325,7 @@ public final class SapHostManagerApplication {
     public boolean isWatchInfoRequestSent() { return watchInfoRequestSent; }
     public boolean isWearableStatusRequestSent() { return wearableStatusRequestSent; }
     public boolean isHostStatusResponseSent() { return hostStatusResponseSent; }
+    public boolean isSetupWizardEulaFinishedRequestSent() { return setupWizardEulaFinishedRequestSent; }
     public boolean isReadyForRestoreRequestSent() { return readyForRestoreRequestSent; }
     public WatchInfoResponse getWatchInfoResponse() { return watchInfoResponse; }
     public WearableStatusResponse getWearableStatusResponse() { return wearableStatusResponse; }

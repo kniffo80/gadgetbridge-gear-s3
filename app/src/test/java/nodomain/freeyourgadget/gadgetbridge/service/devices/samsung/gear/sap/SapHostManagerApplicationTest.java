@@ -26,6 +26,7 @@ public class SapHostManagerApplicationTest {
     private static final String RECORD_928_JSON = "{\"msgId\":\"mgr_wearable_status_req\",\"deviceid\":\"02:00:00:00:00:01\",\"type\":\"connect\",\"timestamp\":\"1790074847338:<:::::::::;\"}";
     private static final String RECORD_941_JSON = "{\"msgId\":\"mgr_status_exchange_done\",\"result\":\"connect\",\"reason\":0}";
     private static final String RECORD_944_JSON = "{\"msgId\":\"mgr_wearable_ready_for_restore_req\",\"deviceid\":\"02:00:00:00:00:01\"}";
+    private static final String RECORD_946_JSON = "{\"btMac\":\"02:00:00:00:00:00\",\"msgId\":\"mgr_setupwizard_eula_finished_req\",\"isOld\":1}";
     private static final String RECORD_961_JSON = "{\"msgId\":\"mgr_wearable_ready_for_restore_res\"}";
 
     @Test
@@ -163,6 +164,22 @@ public class SapHostManagerApplicationTest {
         assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
         application.decode(SapHostManagerApplication.encodeClear(RECORD_961_JSON));
         assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
+    }
+
+    @Test
+    public void setupWizardEulaCompletionClosesTheFirstRunGate() throws Exception {
+        final SapHostManagerApplication application = hostStatusResponseSent();
+        assertThrows(IllegalStateException.class,
+                () -> application.createSetupWizardEulaFinishedRequest("02:00:00:00:00:00"));
+
+        application.decode(SapHostManagerApplication.encodeClear(RECORD_941_JSON));
+        final byte[] request = application.createSetupWizardEulaFinishedRequest("02:00:00:00:00:00");
+        assertArrayEquals(SapHostManagerApplication.encodeClear(RECORD_946_JSON), request);
+        assertTrue(application.isSetupWizardEulaFinishedRequestSent());
+        assertNull(application.createSetupWizardEulaFinishedRequest("02:00:00:00:00:00"));
+
+        application.clear();
+        assertFalse(application.isSetupWizardEulaFinishedRequestSent());
     }
 
     @Test
