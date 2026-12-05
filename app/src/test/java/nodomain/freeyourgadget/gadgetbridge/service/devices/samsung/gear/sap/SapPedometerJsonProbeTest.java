@@ -68,6 +68,69 @@ public class SapPedometerJsonProbeTest {
     }
 
     @Test
+    public void parsesSleepStageTableFromCommonSync() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("com.samsung.health.sleep_stage", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "sleep-1")
+                                .put("start_time", 1000L).put("end_time", 61000L).put("stage", 40002))
+                        .put(new JSONObject().put("datauuid", "sleep-2")
+                                .put("start_time", 61000L).put("end_time", 121000L).put("stage", 40003))
+                        .put(new JSONObject().put("datauuid", "invalid")
+                                .put("start_time", 121000L).put("end_time", 181000L).put("stage", 12345))));
+        final String outer = new JSONObject()
+                .put("message", "REQUEST")
+                .put("body", body.toString())
+                .toString();
+
+        final SapPedometerJsonProbe.Result parsed = SapPedometerJsonProbe.parse(outer.getBytes(StandardCharsets.UTF_8));
+        final SapPedometerJsonProbe.SleepStageRecords sleep = SapPedometerJsonProbe.parseSleepStageRecords(parsed);
+        assertEquals(2, sleep.getRecords().size());
+        assertEquals(1, sleep.getMalformedCount());
+        assertEquals(0, sleep.getDuplicateCount());
+        assertEquals(40002, sleep.getRecords().get(0).getStage());
+        assertEquals(40003, sleep.getRecords().get(1).getStage());
+        assertTrue(SapPedometerJsonProbe.describeTables(parsed).contains("com.samsung.health.sleep_stage"));
+    }
+
+    @Test
+    public void parsesGearSleepSessionAndSleepStatusTimeline() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("com.samsung.shealth.sleep", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "sleep-1")
+                                .put("start_time", 1_000_000L).put("end_time", 1_600_000L))))
+                .put(new JSONObject().put("com.samsung.shealth.sleep_data", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "sleep-data-1")
+                                .put("sleep_uuid", "sleep-1").put("start_time", 1_000_000L)
+                                .put("sleep_status", "[{\"status\":1,\"start_time\":1000000},"
+                                        + "{\"status\":3,\"start_time\":1300000}]"))));
+        final String outer = new JSONObject().put("message", "REQUEST")
+                .put("body", body.toString()).toString();
+
+        final SapPedometerJsonProbe.SleepStageRecords sleep = SapPedometerJsonProbe.parseSleepStageRecords(
+                SapPedometerJsonProbe.parse(outer.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(2, sleep.getRecords().size());
+        assertEquals(40002, sleep.getRecords().get(0).getStage());
+        assertEquals(1_000_000L, sleep.getRecords().get(0).getStartTimeMs());
+        assertEquals(1_300_000L, sleep.getRecords().get(0).getEndTimeMs());
+        assertEquals(40004, sleep.getRecords().get(1).getStage());
+        assertEquals(1_600_000L, sleep.getRecords().get(1).getEndTimeMs());
+    }
+
+    @Test
+    public void buildsHostInitiatedCommonSyncRequest() throws org.json.JSONException {
+        final JSONObject request = new JSONObject(new String(
+                SapPedometerJsonProbe.hostCommonSyncRequest(7L, 0L), StandardCharsets.UTF_8));
+        assertEquals("REQUEST", request.getString("message"));
+        assertEquals(4.51d, request.getDouble("version"), 0.00001d);
+        final JSONArray body = new JSONArray(request.getString("body"));
+        assertEquals("Gadgetbridge",
+                body.getJSONObject(0).getJSONArray("device_info").getJSONObject(0).getString("device"));
+        assertEquals("REQUEST_DATA",
+                body.getJSONObject(1).getJSONArray("message_info").getJSONObject(0).getString("action"));
+    }
+
+    @Test
     public void buildsRequestDataWithTheSameDirectArrayBodyAndSequence() throws org.json.JSONException {
         final String response = new String(SapPedometerJsonProbe.commonSyncSuccessResponse(21, "REQUEST_DATA"), StandardCharsets.UTF_8);
         final org.json.JSONObject responseObject = new org.json.JSONObject(response);

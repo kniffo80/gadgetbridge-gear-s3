@@ -205,6 +205,278 @@ public final class SapPedometerJsonProbe {
         }
     }
 
+    /** Parse Samsung sleep-stage rows from CommonSync. Session-only rows are ignored. */
+    public static SleepStageRecords parseSleepStageRecords(final Result result) {
+        if (result == null || !result.isValid()) {
+            return new SleepStageRecords(Collections.<SleepStageRecord>emptyList(), 0, 0);
+        }
+        final Object bodyValue = result.getTopLevel().get("body");
+        if (!(bodyValue instanceof String)) {
+            return new SleepStageRecords(Collections.<SleepStageRecord>emptyList(), 0, 0);
+        }
+        try {
+            final Object body = parseCommonSyncBody((String) bodyValue);
+            final Set<String> uuids = new LinkedHashSet<>();
+            final List<SleepStageRecord> records = new ArrayList<>();
+            int malformed = 0;
+            int duplicates = 0;
+
+            // Some firmware exposes explicit sleep-stage rows.
+            final List<JSONArray> stageArrays = new ArrayList<>();
+            findTableArraysContaining(body, "sleep_stage", stageArrays, 0);
+            for (final JSONArray array : stageArrays) {
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject object = array.optJSONObject(i);
+                    final SleepStageRecord record = object == null ? null : SleepStageRecord.parse(object);
+                    if (record == null) {
+                        malformed++;
+                    } else if (!uuids.add(record.getDatauuid())) {
+                        duplicates++;
+                    } else {
+                        records.add(record);
+                    }
+                }
+            }
+
+            // The Gear S3 sends sessions and a per-status timeline separately.
+            final List<JSONArray> sessionArrays = new ArrayList<>();
+            findTableArrays(body, "com.samsung.shealth.sleep", sessionArrays, 0);
+            final Map<String, Long> sessionEnds = new LinkedHashMap<>();
+            final Map<String, long[]> sessionRanges = new LinkedHashMap<>();
+            for (final JSONArray array : sessionArrays) {
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject session = array.optJSONObject(i);
+                    if (session == null) continue;
+                    final Object uuid = session.opt("datauuid");
+                    final Long start = exactLongValue(session.opt("start_time"));
+                    final Long end = exactLongValue(session.opt("end_time"));
+                    if (uuid instanceof String && end != null && end > 0) {
+                        sessionEnds.put((String) uuid, end);
+                        if (start != null && start > 0 && end > start) {
+                            sessionRanges.put((String) uuid, new long[]{start, end});
+                        }
+                    }
+                }
+            }
+
+            final List<JSONArray> dataArrays = new ArrayList<>();
+            findTableArraysContaining(body, "sleep_data", dataArrays, 0);
+            for (final JSONArray array : dataArrays) {
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject data = array.optJSONObject(i);
+                    if (data == null) {
+                        malformed++;
+                        continue;
+                    }
+                    final int before = records.size();
+                    final int bad = appendSleepStatusStages(data, sessionEnds, uuids, records);
+                    malformed += bad;
+                    if (before == records.size() && bad == 0) duplicates++;
+                }
+            }
+            if (records.isEmpty()) {
+                // Gear S3 firmware reports a 0-100 sleep-depth value in sleep_status, not stage
+                // codes. Without an explicit sleep_stage table, still surface the session as
+                // light sleep so Gadgetbridge shows the night instead of dropping it entirely.
+                for (final Map.Entry<String, long[]> entry : sessionRanges.entrySet()) {
+                    final String uuid = "sleep_session:" + entry.getKey();
+                    if (uuids.add(uuid)) {
+                        records.add(new SleepStageRecord(uuid, entry.getValue()[0], entry.getValue()[1], 40002));
+                    }
+                }
+            }
+            return new SleepStageRecords(records, malformed, duplicates);
+        } catch (final JSONException | RuntimeException ignored) {
+            return new SleepStageRecords(Collections.<SleepStageRecord>emptyList(), 1, 0);
+        }
+    }
+
+    private static int appendSleepStatusStages(final JSONObject data, final Map<String, Long> sessionEnds,
+                                               final Set<String> uuids, final List<SleepStageRecord> out) {
+        final Object value = data.opt("sleep_status");
+        JSONArray statuses = null;
+        if (value instanceof JSONArray) {
+            statuses = (JSONArray) value;
+        } else if (value instanceof String) {
+            try {
+                statuses = new JSONArray((String) value);
+            } catch (final JSONException ignored) {
+                return 1;
+            }
+        }
+        if (statuses == null || statuses.length() == 0) return 0;
+
+        final String datauuid = data.opt("datauuid") instanceof String
+                ? (String) data.opt("datauuid") : "sleep_data:" + data.opt("start_time");
+        final String sleepUuid = data.opt("sleep_uuid") instanceof String ? (String) data.opt("sleep_uuid") : null;
+        final Long sessionEnd = sleepUuid == null ? null : sessionEnds.get(sleepUuid);
+
+        final List<long[]> points = new ArrayList<>();
+        for (int i = 0; i < statuses.length(); i++) {
+            final JSONObject status = statuses.optJSONObject(i);
+            final Long start = status == null ? null : exactLongValue(status.opt("start_time"));
+            final Object code = status == null ? null : status.opt("status");
+            if (start == null || start <= 0 || !(code instanceof Number)) continue;
+            final int valueCode = (int) Math.rint(((Number) code).doubleValue());
+            // S3 firmware uses 0-100 sleep-depth values here. Only treat the timeline as stage
+            // codes when every value is in the actual stage-code range.
+            if (valueCode < 0 || valueCode > 3) return 0;
+            points.add(new long[]{start, valueCode});
+        }
+        points.sort(java.util.Comparator.comparingLong(point -> point[0]));
+        int malformed = 0;
+        for (int i = 0; i < points.size(); i++) {
+            final long start = points.get(i)[0];
+            long end = i + 1 < points.size() ? points.get(i + 1)[0] : (sessionEnd == null ? 0 : sessionEnd);
+            if (end <= start) end = start + 60_000L;
+            final String uuid = datauuid + ":" + start;
+            if (!uuids.add(uuid)) continue;
+            out.add(new SleepStageRecord(uuid, start, end, 40001 + (int) points.get(i)[1]));
+        }
+        return malformed;
+    }
+
+    private static Long exactLongValue(final Object value) {
+        if (!(value instanceof Number)) return null;
+        final double number = ((Number) value).doubleValue();
+        if (!Double.isFinite(number) || number < Long.MIN_VALUE || number > Long.MAX_VALUE
+                || number != Math.rint(number)) return null;
+        return ((Number) value).longValue();
+    }
+
+    /** Debug aid: first-record shape of sleep-related tables in a CommonSync body. */
+    public static String describeSleepTables(final Result result) {
+        if (result == null || !result.isValid()) return "[]";
+        final Object bodyValue = result.getTopLevel().get("body");
+        if (!(bodyValue instanceof String)) return "[]";
+        try {
+            final List<String> descriptions = new ArrayList<>();
+            collectSleepTableShapes(parseCommonSyncBody((String) bodyValue), descriptions, 0);
+            return descriptions.toString();
+        } catch (final JSONException | RuntimeException ignored) {
+            return "[]";
+        }
+    }
+
+    private static void collectSleepTableShapes(final Object value, final List<String> out, final int depth) {
+        if (depth > 8 || value == null || value == JSONObject.NULL) return;
+        if (value instanceof JSONArray) {
+            final JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) collectSleepTableShapes(array.opt(i), out, depth + 1);
+            return;
+        }
+        if (!(value instanceof JSONObject)) return;
+        final JSONObject object = (JSONObject) value;
+        final JSONArray keys = object.names();
+        if (keys == null) return;
+        for (int i = 0; i < keys.length(); i++) {
+            final String name = keys.optString(i);
+            final Object child = object.opt(name);
+            if (name.toLowerCase(java.util.Locale.ROOT).contains("sleep") && child instanceof JSONArray
+                    && ((JSONArray) child).length() > 0) {
+                final Object first = ((JSONArray) child).opt(0);
+                if (first instanceof JSONObject) {
+                    final StringBuilder shape = new StringBuilder(name).append('{');
+                    final JSONArray fields = ((JSONObject) first).names();
+                    if (fields != null) for (int f = 0; f < fields.length(); f++) {
+                        if (f > 0) shape.append(',');
+                        final String field = fields.optString(f);
+                        String fieldValue = String.valueOf(((JSONObject) first).opt(field));
+                        if (fieldValue.length() > 48) fieldValue = fieldValue.substring(0, 48) + "...";
+                        shape.append(field).append('=').append(fieldValue);
+                    }
+                    out.add(shape.append('}').toString());
+                }
+            }
+            collectSleepTableShapes(child, out, depth + 1);
+        }
+    }
+
+    /** Debug aid: bounded prefix of the first sleep_data record. */
+    public static String describeSleepData(final Result result) {
+        if (result == null || !result.isValid()) return "";
+        final Object bodyValue = result.getTopLevel().get("body");
+        if (!(bodyValue instanceof String)) return "";
+        try {
+            final List<JSONArray> arrays = new ArrayList<>();
+            findTableArraysContaining(parseCommonSyncBody((String) bodyValue), "sleep_data", arrays, 0);
+            for (final JSONArray array : arrays) {
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject object = array.optJSONObject(i);
+                    if (object == null) continue;
+                    final String json = object.toString();
+                    return json.length() <= 3000 ? json : json.substring(0, 3000) + "...";
+                }
+            }
+        } catch (final JSONException | RuntimeException ignored) {
+        }
+        return "";
+    }
+
+    /** Debug aid: names of array-valued tables present in a CommonSync body. */
+    public static String describeTables(final Result result) {
+        if (result == null || !result.isValid()) return "[]";
+        final Object bodyValue = result.getTopLevel().get("body");
+        if (!(bodyValue instanceof String)) return "[]";
+        try {
+            final Set<String> names = new LinkedHashSet<>();
+            collectTableNames(parseCommonSyncBody((String) bodyValue), names, 0);
+            return names.toString();
+        } catch (final JSONException | RuntimeException ignored) {
+            return "[]";
+        }
+    }
+
+    private static void collectTableNames(final Object value, final Set<String> names, final int depth) {
+        if (depth > 8 || value == null || value == JSONObject.NULL) return;
+        if (value instanceof JSONArray) {
+            final JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) collectTableNames(array.opt(i), names, depth + 1);
+            return;
+        }
+        if (!(value instanceof JSONObject)) return;
+        final JSONObject object = (JSONObject) value;
+        final JSONArray keys = object.names();
+        if (keys == null) return;
+        for (int i = 0; i < keys.length(); i++) {
+            final String name = keys.optString(i);
+            final Object child = object.opt(name);
+            if (child instanceof JSONArray && ((JSONArray) child).length() > 0) names.add(name);
+            collectTableNames(child, names, depth + 1);
+        }
+    }
+
+    private static void findTableArraysContaining(final Object value, final String needle,
+                                                  final List<JSONArray> arrays, final int depth) {
+        if (depth > 8 || value == null || value == JSONObject.NULL) return;
+        if (value instanceof JSONArray) {
+            final JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) {
+                findTableArraysContaining(array.opt(i), needle, arrays, depth + 1);
+            }
+            return;
+        }
+        if (!(value instanceof JSONObject)) return;
+        final JSONObject object = (JSONObject) value;
+        final JSONArray keys = object.names();
+        if (keys == null) return;
+        for (int i = 0; i < keys.length(); i++) {
+            final String name = keys.optString(i);
+            final Object child = object.opt(name);
+            if (name.toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                if (child instanceof JSONArray && !arrays.contains(child)) arrays.add((JSONArray) child);
+                else collectArrays(child, arrays, depth + 1);
+            }
+            if (("table".equals(name) || "table_name".equals(name) || "data_type".equals(name)
+                    || "dataType".equals(name) || "tableName".equals(name) || "type".equals(name)
+                    || "name".equals(name)) && child instanceof String
+                    && ((String) child).toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                collectNamedRecordArrays(object, arrays, depth + 1);
+            }
+            findTableArraysContaining(child, needle, arrays, depth + 1);
+        }
+    }
+
     private static Object parseCommonSyncBody(final String bodyValue) throws JSONException {
         try {
             final JSONObject body = new JSONObject(bodyValue);
@@ -300,6 +572,42 @@ public final class SapPedometerJsonProbe {
                 final String name = names.optString(i);
                 collectArrays(object.opt(name), path + "." + name, summaries, representativeFields, depth + 1);
             }
+        }
+    }
+
+    /**
+     * Host-initiated CommonSync request. Experimental: asks the Gear's sync manager for its
+     * backlog since {@code lastSyncTime} without tearing down the RFCOMM link.
+     */
+    public static byte[] hostCommonSyncRequest(final Object sequence, final long lastSyncTime) {
+        try {
+            final JSONObject deviceInfo = new JSONObject();
+            deviceInfo.put("device", "Gadgetbridge");
+            deviceInfo.put("device_type", 0);
+            deviceInfo.put("version", 4.51d);
+            deviceInfo.put("last_sync_time", lastSyncTime);
+            final JSONArray deviceInfoArray = new JSONArray().put(deviceInfo);
+
+            final JSONObject messageInfo = new JSONObject();
+            messageInfo.put("action", "REQUEST_DATA");
+            final JSONArray messageInfoArray = new JSONArray().put(messageInfo);
+
+            final JSONArray body = new JSONArray();
+            body.put(new JSONObject().put("device_info", deviceInfoArray));
+            body.put(new JSONObject().put("message_info", messageInfoArray));
+
+            final JSONObject outer = new JSONObject();
+            outer.put("message", "REQUEST");
+            outer.put("sender", "com.samsung.android.app.shealth.wearable.syncmanager");
+            outer.put("receiver", "com.samsung.tizengear.app.shealth.wearable.syncmanager");
+            outer.put("version", 4.51d);
+            outer.put("device", "10038");
+            if (sequence != null && sequence != JSONObject.NULL) outer.put("sequence_num", sequence);
+            outer.put("type", "DATA");
+            outer.put("body", body.toString());
+            return outer.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (final JSONException e) {
+            throw new IllegalStateException("Unable to build CommonSync request", e);
         }
     }
 
@@ -485,6 +793,66 @@ public final class SapPedometerJsonProbe {
         public List<HeartRateRecord> getRecords() { return records; }
         public int getMalformedCount() { return malformedCount; }
         public int getDuplicateCount() { return duplicateCount; }
+    }
+
+    public static final class SleepStageRecords {
+        private final List<SleepStageRecord> records;
+        private final int malformedCount;
+        private final int duplicateCount;
+
+        private SleepStageRecords(final List<SleepStageRecord> records, final int malformedCount,
+                                  final int duplicateCount) {
+            this.records = Collections.unmodifiableList(new ArrayList<>(records));
+            this.malformedCount = malformedCount;
+            this.duplicateCount = duplicateCount;
+        }
+
+        public List<SleepStageRecord> getRecords() { return records; }
+        public int getMalformedCount() { return malformedCount; }
+        public int getDuplicateCount() { return duplicateCount; }
+    }
+
+    public static final class SleepStageRecord {
+        private final String datauuid;
+        private final long startTimeMs;
+        private final long endTimeMs;
+        private final int stage;
+
+        private SleepStageRecord(final String datauuid, final long startTimeMs,
+                                 final long endTimeMs, final int stage) {
+            this.datauuid = datauuid;
+            this.startTimeMs = startTimeMs;
+            this.endTimeMs = endTimeMs;
+            this.stage = stage;
+        }
+
+        private static SleepStageRecord parse(final JSONObject object) {
+            final Long start = exactLong(object.opt("start_time"));
+            final Long end = exactLong(object.opt("end_time"));
+            final Object stageValue = object.opt("stage");
+            if (!(stageValue instanceof Number) || start == null || end == null
+                    || start <= 0 || end <= start || start / 1000L > Integer.MAX_VALUE) return null;
+            final int stage = ((Number) stageValue).intValue();
+            if (stage < 40001 || stage > 40004) return null;
+            final Object uuidValue = object.opt("datauuid");
+            final String uuid = uuidValue instanceof String && !((String) uuidValue).trim().isEmpty()
+                    ? (String) uuidValue
+                    : "sleep_stage:" + start + ":" + end + ":" + stage;
+            return new SleepStageRecord(uuid, start, end, stage);
+        }
+
+        private static Long exactLong(final Object value) {
+            if (!(value instanceof Number)) return null;
+            final double number = ((Number) value).doubleValue();
+            if (!Double.isFinite(number) || number < Long.MIN_VALUE || number > Long.MAX_VALUE
+                    || number != Math.rint(number)) return null;
+            return ((Number) value).longValue();
+        }
+
+        public String getDatauuid() { return datauuid; }
+        public long getStartTimeMs() { return startTimeMs; }
+        public long getEndTimeMs() { return endTimeMs; }
+        public int getStage() { return stage; }
     }
 
     public static final class HeartRateRecord {

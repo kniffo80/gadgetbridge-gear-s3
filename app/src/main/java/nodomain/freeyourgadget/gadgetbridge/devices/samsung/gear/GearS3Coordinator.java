@@ -100,8 +100,8 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
 
     @Override
     public boolean supportsDataFetching(@NonNull final GBDevice device) {
-        // onFetchRecordedData performs a controlled reconnect; the watch re-runs its health
-        // negotiation on the fresh link and starts CommonSync, so refresh can pull new data.
+        // Manual refresh asks the established API999 sync manager for its backlog; it never
+        // disconnects the RFCOMM link.
         return true;
     }
 

@@ -136,6 +136,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.Wsm
 import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3StepImporter;
 import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3HeartRateImporter;
 import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3ExerciseImporter;
+import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3SleepImporter;
 import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3HealthFetchState;
 import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3CommonSyncState;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
@@ -516,11 +517,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         notificationReliableRxSession.reset();
         notificationReliableAckHandler.removeCallbacks(notificationReliableAckRunnable);
         notificationLastInitialization = null;
-        notificationSequence = 0;
-        nextWearableActionId = 3;
-        notifications.clear();
+        // Keep notification/action identities across a reconnect. The Gear keeps showing
+        // notifications from the previous link, and their action requests arrive with the old
+        // sequence/window; clearing these maps made every such action fail with a NACK.
         notificationDelta.clear();
-        notificationIdToWindowId.clear();
         pendingNotifications.clear();
         notificationPreparationTokens.clear();
         notificationPreparingIds.clear();
@@ -1973,12 +1973,11 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
             }
             final GBDeviceEventNotificationControl control = new GBDeviceEventNotificationControl();
             control.handle = selected.getHandle();
-            control.event = selected.isReply() ? GBDeviceEventNotificationControl.Event.REPLY : GBDeviceEventNotificationControl.Event.UNKNOWN;
+            // NotificationListener's REPLY path dispatches the stored PendingIntent; with a null
+            // reply and no RemoteInput it executes a plain wearable/custom action such as Gmail's
+            // delete. Simple actions must therefore use REPLY too, not be rejected as unknown.
+            control.event = GBDeviceEventNotificationControl.Event.REPLY;
             control.reply = reply;
-            if (control.event == GBDeviceEventNotificationControl.Event.UNKNOWN) {
-                rejectNotificationAction(message, actionId, record.id, "UNSUPPORTED_ACTION_KIND");
-                return;
-            }
             LOG.debug("Gear S3 NotificationService reply RX: sequence={} gearActionId={} androidHandle={} textLength={}",
                     message.getSequence(), actionId, selected.getHandle(), reply == null ? 0 : reply.length());
             final long actionGeneration = sapDispatchGeneration;
@@ -3118,9 +3117,15 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                     healthFetchState.awaitingCommonSync();
                     LOG.info("Gear S3 health fetch: CommonSync already active; coalescing with current sync");
                 }
+                if (LOG.isDebugEnabled()) {
+                    LOG.debug("Gear S3 CommonSync tables={}", SapPedometerJsonProbe.describeTables(result));
+                    LOG.debug("Gear S3 CommonSync sleep shapes={}", SapPedometerJsonProbe.describeSleepTables(result));
+                    LOG.debug("Gear S3 CommonSync sleep data={}", SapPedometerJsonProbe.describeSleepData(result));
+                }
                 commonSyncActivityDataPersisted |= persistCommonSyncPedometerData(result);
                 commonSyncActivityDataPersisted |= persistCommonSyncHeartRateData(result);
                 commonSyncActivityDataPersisted |= persistCommonSyncExerciseData(result);
+                commonSyncActivityDataPersisted |= persistCommonSyncSleepData(result);
             }
             if (isValidCommonSyncRequest(result, commonSync)) {
                 if (sendCommonSyncSuccessResponse(commonSync.getSequence(), commonSync.getAction())
@@ -3211,6 +3216,16 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 parsed.records.size(), parsed.malformedCount, parsed.duplicateCount,
                 outcome.inserted, outcome.updated, outcome.unchanged, outcome.success);
         return outcome.success && outcome.changed();
+    }
+
+    private boolean persistCommonSyncSleepData(final SapPedometerJsonProbe.Result result) {
+        final SapPedometerJsonProbe.SleepStageRecords parsed =
+                SapPedometerJsonProbe.parseSleepStageRecords(result);
+        if (parsed.getRecords().isEmpty() && parsed.getMalformedCount() == 0) return false;
+        final boolean persisted = GearS3SleepImporter.persist(getDevice(), parsed.getRecords(), getContext());
+        LOG.info("Gear S3 CommonSync sleep persistence: validRecords={} malformedRecords={} duplicateRecords={} persisted={}",
+                parsed.getRecords().size(), parsed.getMalformedCount(), parsed.getDuplicateCount(), persisted);
+        return persisted && !parsed.getRecords().isEmpty();
     }
 
     /** Minimal V4.51 CommonSync ACK using a direct-array body. */
@@ -4076,7 +4091,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
             LOG.debug("Gear S3 health fetch ignored: no supported activity type requested");
             return;
         }
-        if (commonSyncState.canCoalesceFetch()) {
+        if (commonSyncState.isActive()) {
             if (healthFetchState.attachToCommonSync(dataTypes)) {
                 healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
                 healthFetchHandler.postDelayed(healthFetchTimeoutRunnable, HEALTH_FETCH_TIMEOUT_MILLIS);
@@ -4092,27 +4107,38 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
             return;
         }
         if (!healthFetchState.begin(dataTypes)) return;
+        healthFetchState.awaitingCommonSync();
         healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
         healthFetchHandler.postDelayed(healthFetchTimeoutRunnable, HEALTH_FETCH_TIMEOUT_MILLIS);
         healthFetchHandler.removeCallbacks(healthFetchFinishFallbackRunnable);
-        healthFetchHandler.postDelayed(healthFetchFinishFallbackRunnable, HEALTH_FETCH_FINISH_FALLBACK_MILLIS);
-
-        // The Gear only re-runs the health capability exchange on a fresh RFCOMM link.
-        // A session recycle on the same link never starts CommonSync, so refresh with a
-        // controlled reconnect; the normal connection-time health path then pushes data.
-        LOG.info("Gear S3 health fetch: reconnecting to let the watch re-run health negotiation");
-        reconnectForHealthFetch();
+        healthFetchHandler.postDelayed(healthFetchFinishFallbackRunnable, 10_000L);
+        enqueueSapApplication(() -> {
+            if (!sendHostCommonSyncRequest()) {
+                failHealthFetch("watch pedometer session is not ready for a host sync request");
+            }
+        });
     }
 
-    private void reconnectForHealthFetch() {
-        healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
-        healthFetchHandler.postDelayed(healthFetchTimeoutRunnable, HEALTH_FETCH_TIMEOUT_MILLIS);
-        disconnect();
-        getDevice().setUpdateState(GBDevice.State.WAITING_FOR_RECONNECT, getContext());
-        healthFetchHandler.postDelayed(() -> {
-            LOG.info("Gear S3 health fetch: reconnect delay elapsed; connecting");
-            GBApplication.deviceService(getDevice()).connect();
-        }, HEALTH_FETCH_RECONNECT_DELAY_MILLIS);
+    private boolean sendHostCommonSyncRequest() {
+        if (pedometerSecureEncoder == null || pedometerServiceConnector == null
+                || pedometerServiceConnector.getState() != SapPedometerServiceConnector.State.ESTABLISHED) {
+            return false;
+        }
+        try {
+            final byte[] clear = SapPedometerJsonProbe.hostCommonSyncRequest(
+                    System.currentTimeMillis() & 0x7fffffffL, 0L);
+            final SapPedometerSecureEncoder.EncodedFrame frame = pedometerSecureEncoder.encode(clear);
+            final SapPostAuthRecord record = new SapPostAuthRecord(new SapTransportHeader(0, 0,
+                    pedometerServiceConnector.getApplicationSessionId(), 0), frame.getBody());
+            LOG.info("Gear S3 CommonSync host request TX: session={} txSequence={} clearBytes={}",
+                    pedometerServiceConnector.getApplicationSessionId(), frame.getSequence(), clear.length);
+            createTransactionBuilder("gearS3HostCommonSyncRequest")
+                    .write(SapPostAuthRecordCodec.encode(record)).queue();
+            return true;
+        } catch (final RuntimeException e) {
+            LOG.warn("Gear S3 CommonSync host request failed", e);
+            return false;
+        }
     }
 
     private void handlePedometerServiceTermination(final SapServiceConnectionTermination termination) {
