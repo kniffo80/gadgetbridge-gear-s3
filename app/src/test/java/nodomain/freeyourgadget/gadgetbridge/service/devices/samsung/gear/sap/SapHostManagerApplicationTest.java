@@ -15,6 +15,7 @@ import org.json.JSONObject;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -163,6 +164,29 @@ public class SapHostManagerApplicationTest {
         application.decode(SapHostManagerApplication.encodeClear(RECORD_961_JSON));
         assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
         application.decode(SapHostManagerApplication.encodeClear(RECORD_961_JSON));
+        assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
+    }
+
+    @Test
+    public void refreshWatchInfoRequestCanBeRepeatedAfterReady() throws Exception {
+        final SapHostManagerApplication application = hostStatusResponseSent();
+        application.decode(SapHostManagerApplication.encodeClear(RECORD_941_JSON));
+        application.createReadyForRestoreRequest("02:00:00:00:00:01");
+        application.decode(SapHostManagerApplication.encodeClear(RECORD_961_JSON));
+        assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
+
+        final byte[] first = application.createRefreshWatchInfoRequest(
+                "02:00:00:00:00:01", "02:00:00:00:00:00", "en_US");
+        final byte[] second = application.createRefreshWatchInfoRequest(
+                "02:00:00:00:00:01", "02:00:00:00:00:00", "en_US");
+        assertNotNull(first);
+        assertArrayEquals(first, second);
+        assertTrue(new String(first, 3, first.length - 3, StandardCharsets.UTF_8).contains("mgr_watch_info_req"));
+        assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
+
+        final SapHostManagerApplication.DecodedMessage refreshed = application.decode(
+                SapHostManagerApplication.encodeClear("{\"msgId\":\"mgr_watch_info_res\",\"battery_level\":74}"));
+        assertEquals(74, refreshed.getWatchInfo().getFields().get("battery_level"));
         assertEquals(SapHostManagerApplication.State.HOST_MANAGER_READY, application.getState());
     }
 

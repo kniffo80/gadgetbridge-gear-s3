@@ -22,6 +22,10 @@ import java.util.zip.InflaterInputStream;
 public final class SapHostManagerApplication {
     public static final String WATCH_INFO_REQUEST = "mgr_watch_info_req";
     public static final String WATCH_INFO_RESPONSE = "mgr_watch_info_res";
+    public static final String START_ALERT_REQUEST = "mgr_start_alert_req";
+    public static final String STOP_ALERT_REQUEST = "mgr_stop_alert_req";
+    public static final String BAP_START_ALERT_REQUEST = "mgr-startalert-rsq";
+    public static final String BAP_STOP_ALERT_REQUEST = "mgr-stopalert-rsq";
     public static final String WEARABLE_STATUS_REQUEST = "mgr_wearable_status_req";
     public static final String WEARABLE_STATUS_RESPONSE = "mgr_wearable_status_res";
     public static final String HOST_STATUS_REQUEST = "mgr_host_status_req";
@@ -72,6 +76,17 @@ public final class SapHostManagerApplication {
                                          final String locale) {
         if (watchInfoRequestSent) return null;
         requireState(State.HOST_MANAGER_CONNECTED, "watch-info request");
+        return buildWatchInfoRequest(deviceId, bluetoothAddress, locale);
+    }
+
+    /** Re-requests watch info after startup so battery/status can be refreshed on demand. */
+    public byte[] createRefreshWatchInfoRequest(final String deviceId, final String bluetoothAddress,
+                                                final String locale) {
+        return buildWatchInfoRequest(deviceId, bluetoothAddress, locale);
+    }
+
+    private byte[] buildWatchInfoRequest(final String deviceId, final String bluetoothAddress,
+                                         final String locale) {
         requireString(deviceId, "deviceid");
         requireString(bluetoothAddress, "btMac");
         requireString(locale, "locale");
@@ -238,6 +253,50 @@ public final class SapHostManagerApplication {
         if (networkType < 0 || networkType > 3) throw new IllegalArgumentException("Invalid network type");
         return encodeClear("{\"msgId\":" + quote(DATA_NETWORK_RESPONSE)
                 + ",\"deviceid\":" + quote(deviceId) + ",\"data\":" + networkType + "}");
+    }
+
+    /** Phone-initiated Find My Gear alert; the watch's WMS turns this into the fmg-watch app control. */
+    public static byte[] createStartAlertRequest(final String alertTime) {
+        requireString(alertTime, "alertTime");
+        return encodeClear("{\"msgId\":" + quote(START_ALERT_REQUEST)
+                + ",\"alertTime\":" + quote(alertTime) + "}");
+    }
+
+    public static byte[] createStopAlertRequest() {
+        return encodeClear("{\"msgId\":" + quote(STOP_ALERT_REQUEST) + "}");
+    }
+
+    /** Logical Alert request for the secure Host Manager channel used after startup. */
+    public static byte[] createStartAlertLogical(final String alertTime) {
+        requireString(alertTime, "alertTime");
+        return encodeLogical("{\"msgId\":" + quote(START_ALERT_REQUEST)
+                + ",\"alertTime\":" + quote(alertTime) + "}");
+    }
+
+    public static byte[] createStopAlertLogical() {
+        return encodeLogical("{\"msgId\":" + quote(STOP_ALERT_REQUEST) + "}");
+    }
+
+    public static byte[] createBapStartAlertLogical(final String alertTime) {
+        requireString(alertTime, "alertTime");
+        return encodeLogical("{\"msgId\":" + quote(BAP_START_ALERT_REQUEST)
+                + ",\"alertTime\":" + quote(alertTime) + "}");
+    }
+
+    public static byte[] createBapStopAlertLogical() {
+        return encodeLogical("{\"msgId\":" + quote(BAP_STOP_ALERT_REQUEST) + "}");
+    }
+
+    private static byte[] encodeLogical(final String json) {
+        final byte[] jsonBytes = utf8(json);
+        if (jsonBytes.length == 0 || jsonBytes.length + SapHostManagerMarker.SIZE > MAX_WIRE_BYTES) {
+            throw new IllegalArgumentException("Invalid Host Manager logical JSON size");
+        }
+        parseObject(json);
+        final byte[] logical = new byte[SapHostManagerMarker.SIZE + jsonBytes.length];
+        System.arraycopy(SapHostManagerMarker.singleMessage(), 0, logical, 0, SapHostManagerMarker.SIZE);
+        System.arraycopy(jsonBytes, 0, logical, SapHostManagerMarker.SIZE, jsonBytes.length);
+        return logical;
     }
 
     private DecodedMessage decodeWatchInfo(final String messageId, final JSONObject json) {

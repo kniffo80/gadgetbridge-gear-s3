@@ -127,6 +127,16 @@ public class GearHealthDiagnosticsTest {
         assertTrue(((GearS3CommonSyncState) get("commonSyncState")).isActive());
     }
 
+    @Test public void missingTerminalFrameCompletesSyncAfterIdleWindow() throws Exception {
+        configure(worker(bytes -> GearHealthDiagnostics.inspect(bytes), (report, current) -> {}));
+        receive(1);
+        final GearS3CommonSyncState sync = (GearS3CommonSyncState) get("commonSyncState");
+        assertTrue(sync.isActive());
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(5, TimeUnit.SECONDS);
+        assertFalse(sync.isActive());
+    }
+
     @Test public void mainThreadDisposeReturnsWhileDiagnosticInspectionIsBlocked() throws Exception {
         final CountDownLatch entered = new CountDownLatch(1), exited = new CountDownLatch(1);
         final AtomicInteger reports = new AtomicInteger();

@@ -270,6 +270,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     private boolean commonSyncActivityDataPersisted;
     private static final long HEALTH_FETCH_TIMEOUT_MILLIS = 90_000L;
     private static final long COMMON_SYNC_EXPECTING_TIMEOUT_MILLIS = 90_000L;
+    private static final long COMMON_SYNC_IDLE_TIMEOUT_MILLIS = 5_000L;
     private static final long HEALTH_FETCH_FINISH_FALLBACK_MILLIS = 30_000L;
     private static final long HEALTH_FETCH_RECONNECT_DELAY_MILLIS = 3_000L;
     private final GearS3HealthFetchState healthFetchState = new GearS3HealthFetchState();
@@ -281,6 +282,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
             synchronized (GearS3DeviceSupport.this) {
                 healthFetchHandler.removeCallbacks(healthFetchFinishFallbackRunnable);
                 healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
+                healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
                 commonSyncState.fail();
                 failHealthFetch("timed out waiting for CommonSync");
             }
@@ -300,6 +302,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 LOG.info("Gear S3 health fetch: no CommonSync after refresh reconnect; assuming no new data");
                 healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
                 healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
+                healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
                 healthFetchState.fail();
                 commonSyncState.fail();
                 GB.signalActivityDataFinish(getDevice());
@@ -315,6 +318,26 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                     failHealthFetch("CommonSync did not start after capability exchange");
                     LOG.warn("Gear S3 CommonSync state: EXPECTING_SYNC -> IDLE (timeout)");
                 }
+            }
+        }
+    };
+    /**
+     * The Gear terminates some CommonSync transfers without a final REQUEST_DATA frame, so a
+     * short idle window after the last chunk is the only reliable completion signal.
+     */
+    private final Runnable commonSyncIdleTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (GearS3DeviceSupport.this) {
+                if (!commonSyncState.isActive()) return;
+                LOG.info("Gear S3 CommonSync idle timeout; assuming transfer complete");
+                if (!commonSyncState.complete()) return;
+                final boolean fetchCompleted = completeHealthFetch();
+                if (commonSyncActivityDataPersisted || fetchCompleted) {
+                    LOG.info("Gear S3 CommonSync activity data complete; notifying activity UI");
+                    GB.signalActivityDataFinish(getDevice());
+                }
+                commonSyncActivityDataPersisted = false;
             }
         }
     };
@@ -350,6 +373,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     private boolean bcmPeerResponsesCompleteLogged;
     private boolean bcmPeerRequestHandlingCompleteLogged;
     private int remoteProfileCount = -1;
+    private long findDeviceStartedAt;
 
     public GearS3DeviceSupport() {
         this(new GearHealthDiagnostics(GearS3DeviceSupport::logHealthDiagnostics));
@@ -419,6 +443,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         calendarProfileExposed = false; // Relearn the peer on the new SAP transport.
         healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
         healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
+        healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
         healthFetchState.fail();
         commonSyncState.fail();
         clearHostManagerAppCipher();
@@ -1325,6 +1350,16 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
 
     private void handleWeatherServiceConnectionRequest(final SapServiceConnectionRequest request) {
         try {
+            // A phone-initiated weather connection that never got a response must not block the
+            // watch's own weather requests forever. The watch asking for a session is proof that
+            // it did not take over the overdue reservation, so release it before accepting.
+            if (weatherServiceConnector != null) {
+                final int overdueSession = weatherServiceConnector.getSessionId();
+                if (weatherServiceConnector.clearIfOverdue()) {
+                    cancelWeatherConnectionTimeout();
+                    LOG.info("Gear S3 cleared overdue phone weather reservation: session={}", overdueSession);
+                }
+            }
             if (weatherServiceConnector != null
                     && weatherServiceConnector.getState() != SapWeatherServiceConnector.State.IDLE) {
                 final List<Integer> requested = new ArrayList<>();
@@ -1401,7 +1436,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                         request.getFetchRequest(), request.getUpdatedByGear(), request.getAddCurrentCity(), request.getAckSequence());
                 sendWeatherApplicationBody(record.getHeader().getSessionId(), SapWeatherCodec.encodeAck(request.getAckSequence()),
                         "gearS3WeatherRequestAck");
-                if (request.getFetchRequest() == 1) {
+                final boolean hasWeather = weatherStateCache.hasWeather() || Weather.getWeatherSpec() != null;
+                if (request.getFetchRequest() == 1 || hasWeather) {
+                    // The widget asks with FETCH_REQ=1; watch-face complications ask with FETCH_REQ=0
+                    // and expect the already cached weather. Answer both with a WEATHER_INFO frame.
                     final int sessionId = record.getHeader().getSessionId();
                     postWeatherWork(() -> {
                         if (!weatherStateCache.hasWeather()) {
@@ -3109,6 +3147,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 if (commonSyncState.begin()) {
                     healthFetchHandler.removeCallbacks(healthFetchFinishFallbackRunnable);
                     healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
+                    healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
                     commonSyncActivityDataPersisted = false;
                     LOG.info("Gear S3 CommonSync state: IDLE -> ACTIVE");
                 }
@@ -3128,9 +3167,11 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 commonSyncActivityDataPersisted |= persistCommonSyncSleepData(result);
             }
             if (isValidCommonSyncRequest(result, commonSync)) {
-                if (sendCommonSyncSuccessResponse(commonSync.getSequence(), commonSync.getAction())
-                        && "REQUEST_DATA".equals(commonSync.getAction())) {
-                    if (commonSyncState.complete()) {
+                final boolean acknowledged = sendCommonSyncSuccessResponse(
+                        commonSync.getSequence(), commonSync.getAction());
+                if ("REQUEST_DATA".equals(commonSync.getAction())) {
+                    healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
+                    if (acknowledged && commonSyncState.complete()) {
                         healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
                         LOG.info("Gear S3 CommonSync state: ACTIVE -> IDLE");
                         final boolean fetchCompleted = completeHealthFetch();
@@ -3140,6 +3181,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                         }
                         commonSyncActivityDataPersisted = false;
                     }
+                } else if ("SYNC_DATA".equals(commonSync.getAction())) {
+                    healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
+                    healthFetchHandler.postDelayed(commonSyncIdleTimeoutRunnable,
+                            COMMON_SYNC_IDLE_TIMEOUT_MILLIS);
                 }
             }
         }
@@ -3153,8 +3198,8 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final SapPedometerJsonProbe.Result result = report.result;
         final SapPedometerJsonProbe.CommonSync commonSync = report.commonSync;
         if (commonSync != null) {
-            LOG.debug("Gear S3 CommonSync request: jsonBytes={} action={} requestObjects={}",
-                    result.getByteLength(), commonSync.getAction(), commonSync.getRequestCount());
+            LOG.debug("Gear S3 CommonSync request: jsonBytes={} action={} requestObjects={} isLastChunk={}",
+                    result.getByteLength(), commonSync.getAction(), commonSync.getRequestCount(), commonSync.getLastChunk());
         }
         if (!current.getAsBoolean()) return;
         if (SapPedometerJsonProbe.GEAR_SYNC_COMMAND.equals(result.getRequestMessage())) {
@@ -3367,6 +3412,27 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         getDevice().setBatteryState(BatteryState.BATTERY_NORMAL, 0);
         getDevice().sendDeviceUpdateIntent(getContext());
         LOG.info("Gear S3 battery level from Host Manager: {}%", level);
+    }
+
+    private void refreshBatteryFromHostManager() {
+        if (hostManagerApplication == null || hostManagerAcceptor == null
+                || hostManagerAcceptor.getApplicationSessionId() < 1
+                || hostManagerApplication.getState() != SapHostManagerApplication.State.HOST_MANAGER_READY) {
+            LOG.debug("Gear S3 battery refresh skipped: hostManagerState={} session={}",
+                    hostManagerApplication == null ? "null" : hostManagerApplication.getState(),
+                    hostManagerAcceptor == null ? -1 : hostManagerAcceptor.getApplicationSessionId());
+            return;
+        }
+        final String bluetoothAddress = bluetoothAddressString();
+        if (bluetoothAddress == null) return;
+        final byte[] body = hostManagerApplication.createRefreshWatchInfoRequest(
+                getDevice().getAddress(), bluetoothAddress, Locale.getDefault().toString());
+        if (body == null) return;
+        final SapPostAuthRecord record = new SapPostAuthRecord(new SapTransportHeader(0, 0,
+                hostManagerAcceptor.getApplicationSessionId(), 0), body);
+        LOG.info("Gear S3 Host Manager battery refresh requested");
+        createTransactionBuilder("gearS3HostManagerBatteryRefresh")
+                .write(SapPostAuthRecordCodec.encode(record)).queue();
     }
 
     private void startHostManagerWatchInfoRequest() {
@@ -4073,15 +4139,55 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     @Override
-    public synchronized void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
-        if (!autoFetch) {
-            onFetchRecordedData(dataTypes);
+    public synchronized void onFindDevice(final boolean start) {
+        if (hostManagerApplication == null || hostManagerAcceptor == null
+                || hostManagerAcceptor.getApplicationSessionId() < 1
+                || hostManagerApplication.getState() != SapHostManagerApplication.State.HOST_MANAGER_READY) {
+            LOG.warn("Gear S3 find-device unavailable: Host Manager not ready");
             return;
         }
-        // Scheduled auto-fetch must not drop the Bluetooth link. The Gear only re-runs health
-        // negotiation on a fresh connection, so leave background sync to the watch-initiated
-        // CommonSync and reserve the controlled reconnect for the explicit user refresh.
-        LOG.info("Gear S3 auto-fetch requested: keeping the connection; waiting for watch-initiated CommonSync");
+        if (hostManagerAppCipher == null) {
+            LOG.warn("Gear S3 find-device unavailable: Host Manager cipher missing");
+            return;
+        }
+        if (!start) {
+            final long elapsed = findDeviceStartedAt == 0 ? Long.MAX_VALUE
+                    : SystemClock.elapsedRealtime() - findDeviceStartedAt;
+            if (elapsed < 2_000L) {
+                LOG.info("Gear S3 ignoring immediate find-device stop after {} ms", elapsed);
+                return;
+            }
+            findDeviceStartedAt = 0;
+        } else {
+            findDeviceStartedAt = SystemClock.elapsedRealtime();
+        }
+        final String alertTime = Long.toString(System.currentTimeMillis() + 60_000L);
+        if (start) {
+            sendFindDeviceLogical(SapHostManagerApplication.createStartAlertLogical(alertTime), "start");
+            sendFindDeviceLogical(SapHostManagerApplication.createBapStartAlertLogical(alertTime), "bap-start");
+        } else {
+            sendFindDeviceLogical(SapHostManagerApplication.createStopAlertLogical(), "stop");
+            sendFindDeviceLogical(SapHostManagerApplication.createBapStopAlertLogical(), "bap-stop");
+        }
+    }
+
+    private void sendFindDeviceLogical(final byte[] logical, final String label) {
+        final SapHostManagerApplication.SecureFrame frame =
+                SapHostManagerApplication.protectHostStatus(hostManagerAppCipher, logical);
+        Arrays.fill(logical, (byte) 0);
+        final SapPostAuthRecord record = new SapPostAuthRecord(new SapTransportHeader(0, 0,
+                hostManagerAcceptor.getApplicationSessionId(), 0), frame.getBody());
+        LOG.info("Gear S3 find-device {} request: session={}", label,
+                hostManagerAcceptor.getApplicationSessionId());
+        createTransactionBuilder("gearS3FindDevice-" + label)
+                .write(SapPostAuthRecordCodec.encode(record)).queue();
+    }
+
+    @Override
+    public synchronized void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
+        // On-demand CommonSync is non-disruptive, so scheduled auto-fetch can use the same path.
+        if (autoFetch) LOG.info("Gear S3 auto-fetch requested: using host-initiated CommonSync");
+        onFetchRecordedData(dataTypes);
     }
 
     @Override
@@ -4091,6 +4197,9 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
             LOG.debug("Gear S3 health fetch ignored: no supported activity type requested");
             return;
         }
+        // Battery is part of the Host Manager watch info, not CommonSync. Refresh it even when a
+        // watch-initiated sync is already running so a manual refresh always shows the live level.
+        enqueueSapApplication(this::refreshBatteryFromHostManager);
         if (commonSyncState.isActive()) {
             if (healthFetchState.attachToCommonSync(dataTypes)) {
                 healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
@@ -4274,6 +4383,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
         healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
         healthFetchHandler.removeCallbacks(healthFetchFinishFallbackRunnable);
+        healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
         clearHostManagerAppCipher();
         clearPedometerAppCipher();
         commonSyncState.fail();
@@ -4313,6 +4423,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         // Debug queue/seed survive ordinary reconnect in memory; service disposal detaches its target.
         healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
         healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
+        healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
         commonSyncState.fail();
         healthFetchState.fail();
         clearHostManagerAppCipher();

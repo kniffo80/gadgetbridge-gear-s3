@@ -60,6 +60,19 @@ public class SapWeatherServiceConnectorTest {
     }
 
     @Test
+    public void overdueReservationIsReleasedOnlyWhenWatchRequestsItsOwnWeatherSession() {
+        final SapWeatherServiceConnector connector = new SapWeatherServiceConnector(configured(), new FixedRandom(308));
+        connector.createRequest(Collections.emptySet());
+        assertFalse(connector.clearIfOverdue());
+        assertEquals(SapWeatherServiceConnector.State.PENDING, connector.getState());
+        assertTrue(connector.markOverdue(309));
+        assertTrue(connector.clearIfOverdue());
+        assertEquals(SapWeatherServiceConnector.State.IDLE, connector.getState());
+        assertEquals(-1, connector.getSessionId());
+        assertFalse(connector.clearIfOverdue());
+    }
+
+    @Test
     public void rejectionReturnsToIdleWithoutExposingApplicationSession() {
         final SapWeatherServiceConnector connector = new SapWeatherServiceConnector(configured(), new FixedRandom(224));
         connector.createRequest(Collections.emptySet());

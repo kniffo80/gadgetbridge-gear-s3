@@ -66,6 +66,16 @@ public final class SapWeatherServiceConnector {
         return true;
     }
 
+    /**
+     * Releases a reservation whose response never arrived, but only once the Gear itself asks for
+     * a weather session: that proves it did not take over the overdue session.
+     */
+    public synchronized boolean clearIfOverdue() {
+        if (state != State.OVERDUE) return false;
+        clear();
+        return true;
+    }
+
     public synchronized boolean isAwaitingResponse() {
         return state == State.PENDING || state == State.OVERDUE;
     }
