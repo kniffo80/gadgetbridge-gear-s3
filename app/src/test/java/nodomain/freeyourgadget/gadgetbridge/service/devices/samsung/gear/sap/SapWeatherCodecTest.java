@@ -74,9 +74,10 @@ public class SapWeatherCodecTest {
         assertTrue(envelope.getTopLevelKeys().contains("WEATHER_ACK_SEQ"));
         assertEquals(0, envelope.getSettingAutoRefreshTime());
         assertEquals(0L, envelope.getSettingAutoRefNextTime());
-        assertEquals(20, envelope.getSettingKeys().size());
+        assertEquals(21, envelope.getSettingKeys().size());
         assertTrue(envelope.getSettingKeys().contains("SETTING_TEMP_SCALE"));
         assertTrue(envelope.getSettingKeys().contains("SETTING_CP_TYPE"));
+        assertTrue(envelope.getSettingKeys().contains("SETTING_LAST_SEL_LOCATION"));
     }
 
     @Test
@@ -175,7 +176,7 @@ public class SapWeatherCodecTest {
         assertEquals("Test City", encoded.getCityName());
         assertEquals(20.0d, encoded.getCurrentTemperature(), 0.0d);
         assertEquals(Integer.valueOf(0), encoded.getConvertedIcon());
-        assertTrue(decoded.getFirstCityLocationKey().startsWith("gb:"));
+        assertEquals("Test City", decoded.getFirstCityLocationKey());
         assertTrue(!"current".equals(decoded.getFirstCityLocationKey()));
         assertEquals(decoded.getFirstCityLocationKey(), SapWeatherCodec.decodeEnvelope(
                 encodeWeather(sequence + 1).getFramed()).getFirstCityLocationKey());

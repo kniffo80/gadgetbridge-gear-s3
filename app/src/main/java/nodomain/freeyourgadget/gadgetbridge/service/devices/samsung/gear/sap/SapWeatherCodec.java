@@ -9,8 +9,6 @@ import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
@@ -111,7 +109,7 @@ public final class SapWeatherCodec {
                                                           final String cityName, final Double currentTemperature,
                                                           final Integer convertedIcon) throws JSONException {
         final JSONObject envelope = new JSONObject();
-        envelope.put(SETTING_INFO, settings());
+        envelope.put(SETTING_INFO, settings(cityName == null ? null : stableCityLocationKey(cityName)));
         envelope.put(WEATHER_INFO, weatherInfo);
         envelope.put(WEATHER_ACK_SEQ, sequence);
         final byte[] clear = envelope.toString(3).getBytes(StandardCharsets.UTF_8);
@@ -123,7 +121,7 @@ public final class SapWeatherCodec {
                 weatherInfo.length(), cityName, currentTemperature, convertedIcon);
     }
 
-    private static JSONObject settings() throws JSONException {
+    private static JSONObject settings(final String lastSelectedLocation) throws JSONException {
         final JSONObject settings = new JSONObject();
         settings.put("SETTING_TEMP_SCALE", 1);
         settings.put("SETTING_AUTO_REFRESH_TIME", 0);
@@ -132,6 +130,9 @@ public final class SapWeatherCodec {
         settings.put("SETTING_REFRESH_ENTERIN", 0);
         settings.put("SETTING_CHECK_CURRENT_CITY_LOCATION", 0);
         settings.put("SETTING_CURRENT_LOCATION_ERROR", 0);
+        if (lastSelectedLocation != null) {
+            settings.put("SETTING_LAST_SEL_LOCATION", lastSelectedLocation);
+        }
         settings.put("SETTING_CP_TYPE", "TWC");
         settings.put("SETTING_SHOW_USE_LOCATION_POPUP", 0);
         settings.put("SETTING_NOTIFICATION", 1);
@@ -297,15 +298,7 @@ public final class SapWeatherCodec {
     }
 
     private static String stableCityLocationKey(final String cityName) {
-        try {
-            final byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(cityName.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
-            final StringBuilder key = new StringBuilder("gb:");
-            for (final byte value : digest) key.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-            return key.toString();
-        } catch (final NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable for weather city key", e);
-        }
+        return cityName.trim();
     }
 
     public static WeatherEnvelope decodeEnvelope(final byte[] framed) {
