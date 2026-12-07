@@ -3257,9 +3257,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         if (parsed.records.isEmpty() && parsed.malformedCount == 0) return false;
         final GearS3ExerciseImporter.Outcome outcome =
                 GearS3ExerciseImporter.persist(getDevice(), parsed.records);
-        LOG.info("Gear S3 CommonSync exercise persistence: validRecords={} malformedRecords={} duplicateRecords={} inserted={} updated={} unchanged={} persisted={}",
+        LOG.info("Gear S3 CommonSync exercise persistence: validRecords={} malformedRecords={} duplicateRecords={} inserted={} updated={} unchanged={} persisted={} firstMalformedReason={}",
                 parsed.records.size(), parsed.malformedCount, parsed.duplicateCount,
-                outcome.inserted, outcome.updated, outcome.unchanged, outcome.success);
+                outcome.inserted, outcome.updated, outcome.unchanged, outcome.success,
+                parsed.firstMalformedReason);
         return outcome.success && outcome.changed();
     }
 

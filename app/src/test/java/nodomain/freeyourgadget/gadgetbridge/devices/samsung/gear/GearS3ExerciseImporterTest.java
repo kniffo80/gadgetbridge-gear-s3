@@ -147,6 +147,26 @@ public class GearS3ExerciseImporterTest extends TestBase {
     }
 
     @Test
+    public void mapsSamsungExerciseTypesToGadgetbridgeActivityKinds() {
+        assertEquals(ActivityKind.WALKING.getCode(), GearS3ExerciseImporter.activityKind(1001L));
+        assertEquals(ActivityKind.RUNNING.getCode(), GearS3ExerciseImporter.activityKind(1002L));
+        assertEquals(ActivityKind.CYCLING.getCode(), GearS3ExerciseImporter.activityKind(11007L));
+        assertEquals(ActivityKind.HIKING.getCode(), GearS3ExerciseImporter.activityKind(13001L));
+        assertEquals(ActivityKind.SWIMMING.getCode(), GearS3ExerciseImporter.activityKind(14001L));
+        assertEquals(ActivityKind.TREADMILL.getCode(), GearS3ExerciseImporter.activityKind(15005L));
+        assertEquals(ActivityKind.ELLIPTICAL_TRAINER.getCode(), GearS3ExerciseImporter.activityKind(15006L));
+        assertEquals(ActivityKind.INDOOR_CYCLING.getCode(), GearS3ExerciseImporter.activityKind(15003L));
+        assertEquals(ActivityKind.ROWING_MACHINE.getCode(), GearS3ExerciseImporter.activityKind(15004L));
+        assertEquals(ActivityKind.YOGA.getCode(), GearS3ExerciseImporter.activityKind(9002L));
+        assertEquals(ActivityKind.STRENGTH_TRAINING.getCode(), GearS3ExerciseImporter.activityKind(10019L));
+        assertEquals(ActivityKind.SOCCER.getCode(), GearS3ExerciseImporter.activityKind(4004L));
+        assertEquals(ActivityKind.TENNIS.getCode(), GearS3ExerciseImporter.activityKind(6002L));
+        assertEquals(ActivityKind.UNKNOWN.getCode(), GearS3ExerciseImporter.activityKind(99999L));
+        assertEquals(ActivityKind.UNKNOWN.getCode(), GearS3ExerciseImporter.activityKind(9999L));
+        assertEquals(ActivityKind.UNKNOWN.getCode(), GearS3ExerciseImporter.activityKind(null));
+    }
+
+    @Test
     public void unknownTypeAndMissingHeartRateFieldsStayGeneric() throws Exception {
         final JSONObject row = new JSONObject().put("datauuid", "00000000-0000-0000-0000-000000000002")
                 .put("start_time", START).put("end_time", END).put("duration", 337879)

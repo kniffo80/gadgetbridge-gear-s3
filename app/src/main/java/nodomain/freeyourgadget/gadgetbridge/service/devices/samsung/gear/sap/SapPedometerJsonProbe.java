@@ -496,7 +496,7 @@ public final class SapPedometerJsonProbe {
         }
     }
 
-    private static Object parseCommonSyncBody(final String bodyValue) throws JSONException {
+    static Object parseCommonSyncBody(final String bodyValue) throws JSONException {
         final String decoded = decodeCompressedBody(bodyValue);
         try {
             final JSONObject body = new JSONObject(decoded);

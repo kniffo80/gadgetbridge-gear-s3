@@ -18,50 +18,54 @@ public final class SapExerciseRecords {
     private SapExerciseRecords() { }
 
     public static Result parse(final SapPedometerJsonProbe.Result decoded) {
-        if (decoded == null || !decoded.isValid()) return new Result(Collections.emptyList(), 0, 0);
+        if (decoded == null || !decoded.isValid()) return new Result(Collections.emptyList(), 0, 0, null);
         final Object body = decoded.getTopLevel().get("body");
-        if (!(body instanceof String)) return new Result(Collections.emptyList(), 0, 0);
+        if (!(body instanceof String)) return new Result(Collections.emptyList(), 0, 0, null);
         try {
-            JSONArray request;
-            try {
-                request = new JSONArray((String) body);
-            } catch (final JSONException directArrayFailed) {
-                request = new JSONObject((String) body).optJSONArray("SYNC_REQUEST");
-            }
-            if (request == null) return new Result(Collections.emptyList(), 0, 0);
+            // V5.01 wraps the CommonSync JSON in base64(gzip(...)); V4.51 is plain JSON.
+            final JSONArray request = (JSONArray) SapPedometerJsonProbe.parseCommonSyncBody((String) body);
+            if (request == null) return new Result(Collections.emptyList(), 0, 0, null);
             final Map<String, Record> byUuid = new LinkedHashMap<>();
             int malformed = 0;
             int duplicate = 0;
+            String firstMalformedReason = null;
             for (int i = 0; i < request.length(); i++) {
                 final JSONObject element = request.optJSONObject(i);
                 if (element == null) continue;
                 final JSONArray rows = element.optJSONArray(TABLE);
                 if (rows == null) continue;
                 for (int j = 0; j < rows.length(); j++) {
-                    final Record record = parseRow(rows.optJSONObject(j));
-                    if (record == null) {
+                    final RowResult rowResult = parseRow(rows.optJSONObject(j));
+                    if (rowResult.record == null) {
                         malformed++;
-                    } else if (byUuid.putIfAbsent(record.uuid, record) != null) {
+                        if (firstMalformedReason == null) firstMalformedReason = rowResult.reason;
+                    } else if (byUuid.putIfAbsent(rowResult.record.uuid, rowResult.record) != null) {
                         duplicate++;
                     }
                 }
             }
-            return new Result(new ArrayList<>(byUuid.values()), malformed, duplicate);
+            return new Result(new ArrayList<>(byUuid.values()), malformed, duplicate, firstMalformedReason);
         } catch (final JSONException | RuntimeException ignored) {
-            return new Result(Collections.emptyList(), 1, 0);
+            return new Result(Collections.emptyList(), 1, 0, "invalid-request");
         }
     }
 
-    private static Record parseRow(final JSONObject row) {
-        if (row == null) return null;
+    private static RowResult parseRow(final JSONObject row) {
+        if (row == null) return RowResult.malformed("null-row");
         final Object uuidValue = row.opt("datauuid");
-        if (!(uuidValue instanceof String)) return null;
+        if (!(uuidValue instanceof String)) return RowResult.malformed("missing-uuid");
         final String uuid = (String) uuidValue;
         final Long start = integer(row.opt("start_time"));
         final Long end = integer(row.opt("end_time"));
         final Long duration = integer(row.opt("duration"));
-        if (uuid.isBlank() || uuid.length() > 128 || start == null || end == null || duration == null
-                || start <= 0 || end < start || duration < 0) return null;
+        if (uuid.isBlank()) return RowResult.malformed("blank-uuid");
+        if (uuid.length() > 128) return RowResult.malformed("oversized-uuid");
+        if (start == null) return RowResult.malformed("missing-start");
+        if (end == null) return RowResult.malformed("missing-end");
+        if (duration == null) return RowResult.malformed("missing-duration");
+        if (start <= 0) return RowResult.malformed("non-positive-start");
+        if (end < start) return RowResult.malformed("end-before-start");
+        if (duration < 0) return RowResult.malformed("negative-duration");
         final List<Point> points = new ArrayList<>();
         final Object live = row.opt("live_data");
         if (live instanceof String && ((String) live).length() <= MAX_LIVE_DATA_CHARS) {
@@ -82,8 +86,22 @@ public final class SapExerciseRecords {
             }
         }
         points.sort((a, b) -> Long.compare(a.timeMs, b.timeMs));
-        return new Record(uuid, start, end, duration, integer(row.opt("exercise_type")),
-                numbers(row), points);
+        return new RowResult(new Record(uuid, start, end, duration, integer(row.opt("exercise_type")),
+                numbers(row), points), null);
+    }
+
+    private static final class RowResult {
+        private final Record record;
+        private final String reason;
+
+        private RowResult(final Record record, final String reason) {
+            this.record = record;
+            this.reason = reason;
+        }
+
+        private static RowResult malformed(final String reason) {
+            return new RowResult(null, reason);
+        }
     }
 
     private static Map<String, Double> numbers(final JSONObject row) {
@@ -114,11 +132,15 @@ public final class SapExerciseRecords {
         public final List<Record> records;
         public final int malformedCount;
         public final int duplicateCount;
+        /** First rejection cause for diagnostics; contains no record values. */
+        public final String firstMalformedReason;
 
-        private Result(final List<Record> records, final int malformedCount, final int duplicateCount) {
+        private Result(final List<Record> records, final int malformedCount, final int duplicateCount,
+                       final String firstMalformedReason) {
             this.records = records;
             this.malformedCount = malformedCount;
             this.duplicateCount = duplicateCount;
+            this.firstMalformedReason = firstMalformedReason;
         }
     }
 

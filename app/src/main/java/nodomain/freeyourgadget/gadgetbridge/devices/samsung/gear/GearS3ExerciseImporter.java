@@ -35,9 +35,118 @@ public final class GearS3ExerciseImporter {
 
     private GearS3ExerciseImporter() { }
 
+    /**
+     * Maps Samsung Health exercise types (SportTypeConstants) to Gadgetbridge activity kinds.
+     * Unmapped or malformed types stay {@link ActivityKind#UNKNOWN}.
+     */
     public static int activityKind(final Long samsungType) {
-        return samsungType != null && samsungType == 1002L
-                ? ActivityKind.RUNNING.getCode() : ActivityKind.UNKNOWN.getCode();
+        if (samsungType == null || samsungType < Integer.MIN_VALUE || samsungType > Integer.MAX_VALUE) {
+            return ActivityKind.UNKNOWN.getCode();
+        }
+        switch (samsungType.intValue()) {
+            case 1001: return ActivityKind.WALKING.getCode();
+            case 1002: return ActivityKind.RUNNING.getCode();
+            case 11007: return ActivityKind.CYCLING.getCode();
+
+            case 13001: return ActivityKind.HIKING.getCode();
+            case 13002: return ActivityKind.ROCK_CLIMBING.getCode();
+            case 13003: return ActivityKind.HIKING.getCode(); // backpacking
+            case 13004: return ActivityKind.CYCLING.getCode(); // mountain biking
+            case 13005: return ActivityKind.ORIENTEERING.getCode();
+
+            case 14001: return ActivityKind.SWIMMING.getCode();
+            case 14002: return ActivityKind.AEROBIC_EXERCISE.getCode(); // aquarobics
+            case 14003: return ActivityKind.CANOEING.getCode();
+            case 14004: return ActivityKind.SAILING.getCode();
+            case 14005: return ActivityKind.SCUBA_DIVING.getCode();
+            case 14006: return ActivityKind.SWIMMING_OPENWATER.getCode(); // snorkeling
+            case 14007: return ActivityKind.KAYAKING.getCode();
+            case 14008: return ActivityKind.KITESURFING.getCode();
+            case 14009: return ActivityKind.RAFTING.getCode();
+            case 14010: return ActivityKind.ROWING.getCode();
+            case 14011: return ActivityKind.WINDSURFING.getCode();
+            case 14012: return ActivityKind.SAILING.getCode(); // yachting
+            case 14013: return ActivityKind.WATER_SKIING.getCode();
+
+            case 15001: return ActivityKind.STAIR_STEPPER.getCode(); // step machine
+            case 15002: return ActivityKind.STRENGTH_TRAINING.getCode(); // weight machine
+            case 15003: return ActivityKind.INDOOR_CYCLING.getCode(); // exercise bike
+            case 15004: return ActivityKind.ROWING_MACHINE.getCode();
+            case 15005: return ActivityKind.TREADMILL.getCode();
+            case 15006: return ActivityKind.ELLIPTICAL_TRAINER.getCode();
+
+            case 16001: return ActivityKind.CROSS_COUNTRY_SKIING.getCode();
+            case 16002: return ActivityKind.SKIING.getCode();
+            case 16003: return ActivityKind.ICE_SKATING.getCode(); // ice dancing
+            case 16004: return ActivityKind.ICE_SKATING.getCode();
+            case 16006: return ActivityKind.ICE_HOCKEY.getCode();
+            case 16007: return ActivityKind.SNOWBOARDING.getCode();
+            case 16008: return ActivityKind.SKIING.getCode(); // alpine skiing
+            case 16009: return ActivityKind.SNOWSHOE.getCode();
+
+            case 2001: return ActivityKind.BASEBALL.getCode();
+            case 2002: return ActivityKind.SOFTBALL.getCode();
+            case 2003: return ActivityKind.CRICKET.getCode();
+            case 3001: return ActivityKind.GOLF.getCode();
+            case 3003: return ActivityKind.BOWLING.getCode();
+            case 4001: return ActivityKind.HOCKEY.getCode(); // field hockey
+            case 4002: return ActivityKind.RUGBY.getCode();
+            case 4003: return ActivityKind.BASKETBALL.getCode();
+            case 4004: return ActivityKind.SOCCER.getCode(); // football
+            case 4005: return ActivityKind.HANDBALL.getCode();
+            case 4006: return ActivityKind.AMERICAN_FOOTBALL.getCode();
+            case 5001: return ActivityKind.VOLLEYBALL.getCode();
+            case 5002: return ActivityKind.BEACH_VOLLEYBALL.getCode();
+            case 6001: return ActivityKind.SQUASH.getCode();
+            case 6002: return ActivityKind.TENNIS.getCode();
+            case 6003: return ActivityKind.BADMINTON.getCode();
+            case 6004: return ActivityKind.TABLE_TENNIS.getCode();
+            case 6005: return ActivityKind.RACQUETBALL.getCode();
+            case 7002: return ActivityKind.BOXING.getCode();
+            case 7003: return ActivityKind.MARTIAL_ARTS.getCode();
+            case 8001: return ActivityKind.BALLET.getCode();
+            case 8002: return ActivityKind.DANCE.getCode();
+            case 8003: return ActivityKind.DANCE.getCode(); // ballroom dance
+            case 9001: return ActivityKind.PILATES.getCode();
+            case 9002: return ActivityKind.YOGA.getCode();
+
+            case 10001: return ActivityKind.FLEXIBILITY.getCode(); // stretching
+            case 10002: return ActivityKind.JUMP_ROPING.getCode(); // skipping
+            case 10003: return ActivityKind.HULA_HOOPING.getCode();
+            case 10004: return ActivityKind.PUSH_UPS.getCode();
+            case 10005: return ActivityKind.PULL_UPS.getCode();
+            case 10006: return ActivityKind.SIT_UPS.getCode();
+            case 10007: return ActivityKind.CROSSFIT.getCode(); // circuit training
+            case 10008: return ActivityKind.HIIT.getCode(); // mountain climber
+            case 10009: return ActivityKind.HIIT.getCode(); // star jump
+            case 10010: return ActivityKind.BURPEE.getCode();
+            case 10011: // bench press
+            case 10012: // squat
+            case 10013: // lunge
+            case 10014: // leg press
+            case 10015: // leg extension
+            case 10016: // leg curl
+            case 10017: // back extension
+            case 10018: // lat pull-down
+            case 10019: // deadlift
+            case 10020: // shoulder press
+            case 10021: // front raise
+            case 10022: // lateral raise
+            case 10023: // crunch
+            case 10024: // leg raise
+            case 10025: // plank
+            case 10026: // arm curl
+            case 10027: return ActivityKind.STRENGTH_TRAINING.getCode(); // arm extension
+
+            case 11001: return ActivityKind.INLINE_SKATING.getCode();
+            case 11002: return ActivityKind.HANG_GLIDING.getCode();
+            case 11004: return ActivityKind.ARCHERY.getCode();
+            case 11005: return ActivityKind.HORSE_RIDING.getCode();
+            case 11008: return ActivityKind.ULTIMATE_DISC.getCode(); // frisbee
+            case 11009: return ActivityKind.ROLLER_SKATING.getCode();
+            case 12001: return ActivityKind.AEROBIC_EXERCISE.getCode();
+            default: return ActivityKind.UNKNOWN.getCode();
+        }
     }
 
     @NonNull
@@ -64,6 +173,8 @@ public final class GearS3ExerciseImporter {
             else add(data, "gear_s3_count", count, ActivitySummaryEntries.UNIT_NONE);
         } else if (count != null) add(data, "gear_s3_count", count, ActivitySummaryEntries.UNIT_NONE);
         add(data, "gear_s3_count_type", countType, ActivitySummaryEntries.UNIT_NONE);
+        add(data, "gear_s3_exercise_type", record.exerciseType == null ? null : record.exerciseType.doubleValue(),
+                ActivitySummaryEntries.UNIT_NONE);
         add(data, "gear_s3_source_type", record.number("source_type"), ActivitySummaryEntries.UNIT_NONE);
         add(data, "gear_s3_completion_status", record.number("completion_status"), ActivitySummaryEntries.UNIT_NONE);
         add(data, "gear_s3_hr_sensor_sample_count", record.number("heart_rate_sample_count"), ActivitySummaryEntries.UNIT_NONE);
