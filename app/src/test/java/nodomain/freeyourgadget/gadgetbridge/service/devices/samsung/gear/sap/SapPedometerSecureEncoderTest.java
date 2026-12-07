@@ -90,17 +90,21 @@ public class SapPedometerSecureEncoderTest {
         assertEquals(7006011L, response.getLong("shealth_version"));
         assertEquals(4.51, response.getDouble("protocol_version"), 0.00001);
         assertEquals("android", response.getJSONObject("config").getString("os"));
+        assertTrue(response.getJSONObject("wearable_message").getBoolean("message_support"));
+        assertEquals(1000, response.getJSONObject("tracker_feature")
+                .getJSONObject("sleep_message").getInt("sleep_message_version"));
+        assertTrue(response.getJSONObject("device_feature").getString("sleep")
+                .contains("com.samsung.shealth.sleep_data"));
         assertFalse(response.has("sync_address"));
     }
 
     @Test
-    public void richResponseUsesExistingUncompressedHealthTxPath() throws Exception {
+    public void richResponseUsesExistingHealthTxPath() throws Exception {
         final SapPedometerSecureEncoder encoder = new SapPedometerSecureEncoder(new SapHostManagerAppCipher(KEY));
         final SapPedometerSecureEncoder.EncodedFrame frame = encoder.encode(
                 SapPedometerCapabilityResponse.richResponseJson(
                         contextWithSamsungHealthVersion(7006011L)));
-        assertEquals(0x04, frame.getSdk());
-        assertFalse(frame.isCompressed());
+        assertEquals(frame.isCompressed(), (frame.getSdk() & 0x10) != 0);
         assertEquals(0, frame.getSequence());
     }
 

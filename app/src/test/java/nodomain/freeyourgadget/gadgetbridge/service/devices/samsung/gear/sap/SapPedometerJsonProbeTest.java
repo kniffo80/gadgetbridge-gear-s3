@@ -118,6 +118,33 @@ public class SapPedometerJsonProbeTest {
     }
 
     @Test
+    public void mapsGearMotionSleepStatusToFourStages() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("com.samsung.shealth.sleep", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "sleep-1")
+                                .put("start_time", 1_000_000L).put("end_time", 1_400_000L))))
+                .put(new JSONObject().put("com.samsung.shealth.sleep_data", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "sleep-data-1")
+                                .put("sleep_uuid", "sleep-1").put("start_time", 1_000_000L)
+                                .put("sleep_status", "[{\"status\":0,\"start_time\":1000000},"
+                                        + "{\"status\":10,\"start_time\":1100000},"
+                                        + "{\"status\":60,\"start_time\":1200000},"
+                                        + "{\"status\":90,\"start_time\":1300000}]"))));
+        final String outer = new JSONObject().put("message", "REQUEST")
+                .put("body", body.toString()).toString();
+
+        final SapPedometerJsonProbe.SleepStageRecords sleep = SapPedometerJsonProbe.parseSleepStageRecords(
+                SapPedometerJsonProbe.parse(outer.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(4, sleep.getRecords().size());
+        assertEquals(40001, sleep.getRecords().get(0).getStage());
+        assertEquals(40004, sleep.getRecords().get(1).getStage());
+        assertEquals(40003, sleep.getRecords().get(2).getStage());
+        assertEquals(40002, sleep.getRecords().get(3).getStage());
+        assertEquals(1_400_000L, sleep.getRecords().get(3).getEndTimeMs());
+    }
+
+    @Test
     public void buildsHostInitiatedCommonSyncRequest() throws org.json.JSONException {
         final JSONObject request = new JSONObject(new String(
                 SapPedometerJsonProbe.hostCommonSyncRequest(7L, 0L), StandardCharsets.UTF_8));

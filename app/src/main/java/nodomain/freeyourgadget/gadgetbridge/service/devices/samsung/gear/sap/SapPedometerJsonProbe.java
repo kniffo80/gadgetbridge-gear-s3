@@ -87,17 +87,18 @@ public final class SapPedometerJsonProbe {
         final Object message = result.getTopLevel().get("message");
         final Object bodyValue = result.getTopLevel().get("body");
         if (!(bodyValue instanceof String) || !"REQUEST".equals(String.valueOf(message))) return null;
+        final String decodedBody = decodeCompressedBody((String) bodyValue);
         try {
             JSONArray request;
             List<String> bodyKeys;
             try {
-                final JSONObject body = new JSONObject((String) bodyValue);
+                final JSONObject body = new JSONObject(decodedBody);
                 request = body.optJSONArray("SYNC_REQUEST");
                 if (request == null) return null;
                 bodyKeys = jsonKeys(body);
             } catch (final JSONException notWrappedObject) {
                 // The V4.51 Gear request contains the SYNC_REQUEST array directly.
-                request = new JSONArray((String) bodyValue);
+                request = new JSONArray(decodedBody);
                 bodyKeys = Collections.emptyList();
             }
             final List<String> elementKeys = new ArrayList<>();
@@ -312,15 +313,17 @@ public final class SapPedometerJsonProbe {
         final Long sessionEnd = sleepUuid == null ? null : sessionEnds.get(sleepUuid);
 
         final List<long[]> points = new ArrayList<>();
+        boolean allStageCodes = true;
         for (int i = 0; i < statuses.length(); i++) {
             final JSONObject status = statuses.optJSONObject(i);
             final Long start = status == null ? null : exactLongValue(status.opt("start_time"));
             final Object code = status == null ? null : status.opt("status");
             if (start == null || start <= 0 || !(code instanceof Number)) continue;
             final int valueCode = (int) Math.rint(((Number) code).doubleValue());
-            // S3 firmware uses 0-100 sleep-depth values here. Only treat the timeline as stage
-            // codes when every value is in the actual stage-code range.
-            if (valueCode < 0 || valueCode > 3) return 0;
+            // Some firmware sends explicit stage codes (0-3); the Gear S3 normally sends
+            // the motion-based 0-100 sleep-depth timeline instead.
+            if (valueCode < 0 || valueCode > 100) return 0;
+            if (valueCode > 3) allStageCodes = false;
             points.add(new long[]{start, valueCode});
         }
         points.sort(java.util.Comparator.comparingLong(point -> point[0]));
@@ -331,9 +334,25 @@ public final class SapPedometerJsonProbe {
             if (end <= start) end = start + 60_000L;
             final String uuid = datauuid + ":" + start;
             if (!uuids.add(uuid)) continue;
-            out.add(new SleepStageRecord(uuid, start, end, 40001 + (int) points.get(i)[1]));
+            final int statusValue = (int) points.get(i)[1];
+            final int stage = allStageCodes ? 40001 + statusValue : motionStatusToStage(statusValue);
+            out.add(new SleepStageRecord(uuid, start, end, stage));
         }
         return malformed;
+    }
+
+    /**
+     * Maps the Gear S3's motion-based 0-100 sleep status to Gadgetbridge's stage codes.
+     * The watch's own widget reports three bands, calibrated against a recorded night:
+     * 0-50 = restless ("unruhig", displayed as REM), 51-80 = motionless
+     * ("unbeweglich", displayed as deep sleep) and 81-100 = light ("leicht").
+     * A status of exactly 0 is the wake/restless boundary and is shown as awake.
+     */
+    private static int motionStatusToStage(final int value) {
+        if (value <= 0) return 40001;
+        if (value <= 50) return 40004;
+        if (value <= 80) return 40003;
+        return 40002;
     }
 
     private static Long exactLongValue(final Object value) {
@@ -478,13 +497,38 @@ public final class SapPedometerJsonProbe {
     }
 
     private static Object parseCommonSyncBody(final String bodyValue) throws JSONException {
+        final String decoded = decodeCompressedBody(bodyValue);
         try {
-            final JSONObject body = new JSONObject(bodyValue);
+            final JSONObject body = new JSONObject(decoded);
             final JSONArray request = body.optJSONArray("SYNC_REQUEST");
             if (request == null) throw new JSONException("SYNC_REQUEST is not an array");
             return request;
         } catch (final JSONException notWrappedObject) {
-            return new JSONArray(bodyValue);
+            return new JSONArray(decoded);
+        }
+    }
+
+    /**
+     * V4.51 CommonSync carries a plain JSON body. When the host advertises the
+     * V5.01 wearable-message capability the watch switches to a base64(gzip(JSON))
+     * body, which starts with the gzip magic "H4sI" in base64.
+     */
+    private static String decodeCompressedBody(final String bodyValue) {
+        if (bodyValue == null || !bodyValue.startsWith("H4sI")) return bodyValue;
+        try {
+            final byte[] compressed = android.util.Base64.decode(bodyValue, android.util.Base64.DEFAULT);
+            try (java.util.zip.GZIPInputStream input =
+                         new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(compressed));
+                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+                final byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                }
+                return output.toString(StandardCharsets.UTF_8.name());
+            }
+        } catch (final java.io.IOException | IllegalArgumentException ignored) {
+            return bodyValue;
         }
     }
 

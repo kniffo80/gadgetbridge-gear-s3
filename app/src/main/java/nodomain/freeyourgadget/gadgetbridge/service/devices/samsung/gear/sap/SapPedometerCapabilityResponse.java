@@ -54,14 +54,52 @@ public final class SapPedometerCapabilityResponse {
     }
 
     /**
-     * Minimal V4.51 response. The watch-side parser accepts either modern
-     * discriminator, but the exact watch serializer emits both; retain both
-     * here while deliberately omitting optional sync/capability claims.
+     * V4.51 response. Besides the basic health version, mirror the wearable-message,
+     * compression and sleep-message capabilities the watch advertises. The V5.01 message
+     * settings make the Gear use the compressed base64(gzip(JSON)) CommonSync body that
+     * {@link SapPedometerJsonProbe} decodes.
      */
     public static byte[] richResponseJson(final Context context) {
         try {
             final JSONObject config = new JSONObject();
             config.put("os", "android");
+
+            final JSONObject wearableMessage = new JSONObject();
+            wearableMessage.put("message_support", true);
+            wearableMessage.put("message_version", 5.01d);
+            wearableMessage.put("message_compression", true);
+            wearableMessage.put("message_compression_format", "gzip");
+            wearableMessage.put("message_size", 2000);
+
+            final JSONObject protocolFeature = new JSONObject();
+            protocolFeature.put("wearable_messaging", true);
+            protocolFeature.put("compression", true);
+            protocolFeature.put("wm_body_key", false);
+            protocolFeature.put("sync_duration", 30);
+
+            final JSONObject sleepMessage = new JSONObject();
+            sleepMessage.put("sleep_message_version", 1000);
+            final JSONObject trackerFeature = new JSONObject();
+            trackerFeature.put("sleep_message", sleepMessage);
+
+            final JSONObject binning = new JSONObject();
+            binning.put("pedometer", 4);
+            binning.put("sleep", 10);
+
+            final JSONObject deviceFeature = new JSONObject();
+            deviceFeature.put("profile", "com.samsung.health.user_profile");
+            deviceFeature.put("pedometer", "com.samsung.shealth.tracker.pedometer_step_count,"
+                    + "com.samsung.shealth.tracker.pedometer_event,"
+                    + "com.samsung.shealth.tracker.pedometer_recommendation,"
+                    + "com.samsung.shealth.tracker.pedometer_day_summary");
+            deviceFeature.put("hrm", "com.samsung.shealth.tracker.heart_rate");
+            deviceFeature.put("sleep", "com.samsung.shealth.sleep,com.samsung.shealth.sleep_data");
+            deviceFeature.put("exercise", "com.samsung.shealth.exercise,"
+                    + "com.samsung.shealth.exercise.weather,com.samsung.shealth.exercise.pacesetter");
+            deviceFeature.put("floor", "com.samsung.health.floors_climbed,com.samsung.shealth.floor_goal");
+            deviceFeature.put("daily_summary", "com.samsung.shealth.daily_activity.goal,"
+                    + "com.samsung.shealth.stand_day_summary");
+
             final JSONObject response = new JSONObject();
             response.put("capability_type", RESPONSE);
             response.put("message_type", RICH_RESPONSE);
@@ -70,6 +108,11 @@ public final class SapPedometerCapabilityResponse {
             response.put("shealth_version", watchHealthVersion(context));
             response.put("protocol_version", 4.51);
             response.put("config", config);
+            response.put("wearable_message", wearableMessage);
+            response.put("protocol_feature", protocolFeature);
+            response.put("tracker_feature", trackerFeature);
+            response.put("binning", binning);
+            response.put("device_feature", deviceFeature);
             return response.toString().getBytes(StandardCharsets.UTF_8);
         } catch (final JSONException e) {
             throw new IllegalStateException("Unable to encode rich health capability response", e);
