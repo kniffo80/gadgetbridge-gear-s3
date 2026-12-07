@@ -62,7 +62,8 @@ public class SapWeatherCodecTest {
 
         assertEquals(SapWeatherCodec.SDK_HEADER_COMPRESSED, encoded.getFramed()[0] & 0xff);
         assertTrue(encoded.isCompressed());
-        assertEquals(1, envelope.getWeatherInfoCount());
+        assertEquals(2, envelope.getWeatherInfoCount());
+        assertTrue(envelope.isCurrentLocationPresent());
         assertEquals("Test City", envelope.getFirstCityName());
         assertEquals(20.0d, envelope.getFirstCurrentTemperature(), 0.0d);
         assertEquals("Clear", envelope.getFirstWeatherText());
@@ -190,8 +191,19 @@ public class SapWeatherCodecTest {
 
         final SapWeatherCodec.WeatherEnvelope decoded = SapWeatherCodec.decodeEnvelope(encoded.getFramed());
 
-        assertEquals(1, decoded.getWeatherInfoCount());
+        assertEquals(2, decoded.getWeatherInfoCount());
+        assertTrue(decoded.isCurrentLocationPresent());
         assertEquals(3, decoded.getTopLevelKeys().size());
+    }
+
+    @Test
+    public void emitsCurrentLocationCityAndSelectionSetting() {
+        final SapWeatherCodec.WeatherEnvelope envelope = SapWeatherCodec.decodeEnvelope(
+                encodeWeather(1790075499784L).getFramed());
+
+        assertEquals(2, envelope.getWeatherInfoCount());
+        assertTrue(envelope.isCurrentLocationPresent());
+        assertEquals("Test City", envelope.getFirstCityLocationKey());
     }
 
     @Test
@@ -260,7 +272,10 @@ public class SapWeatherCodecTest {
     public void cachedWeatherEncodesOnLaterFetchAndNoWeatherUsesEmptyEnvelope() {
         final SapWeatherStateCache cache = new SapWeatherStateCache();
         cache.update(weather());
-        assertEquals(1, SapWeatherCodec.decodeEnvelope(cache.encode(101L, TimeZone.getTimeZone("GMT+01:00")).getFramed()).getWeatherInfoCount());
+        final SapWeatherCodec.WeatherEnvelope cached = SapWeatherCodec.decodeEnvelope(
+                cache.encode(101L, TimeZone.getTimeZone("GMT+01:00")).getFramed());
+        assertEquals(2, cached.getWeatherInfoCount());
+        assertTrue(cached.isCurrentLocationPresent());
 
         cache.clear();
         assertEquals(0, SapWeatherCodec.decodeEnvelope(cache.encode(102L, TimeZone.getTimeZone("GMT+01:00")).getFramed()).getWeatherInfoCount());

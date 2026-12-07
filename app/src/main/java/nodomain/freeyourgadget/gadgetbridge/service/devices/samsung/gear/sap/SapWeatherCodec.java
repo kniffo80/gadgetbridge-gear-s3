@@ -29,6 +29,8 @@ public final class SapWeatherCodec {
     public static final String SETTING_INFO = "SETTING_INFO";
     public static final String WEATHER_INFO = "WEATHER_INFO";
     public static final String WEATHER_ACK_SEQ = "WEATHER_ACK_SEQ";
+    /** Location key the watch treats as the phone's current location (Samsung CITYID_CURRENT_LOCATION). */
+    public static final String CURRENT_LOCATION_KEY = "cityId:current";
     private static final int MAX_WEATHER_JSON_SIZE = 64 * 1024;
     private static final int MAX_DAILY_ENTRIES = 6;
     private static final int MAX_HOURLY_ENTRIES = 24;
@@ -84,7 +86,7 @@ public final class SapWeatherCodec {
 
     public static EncodedWeatherEnvelope encodeEmptyWeatherEnvelope(final long sequence) {
         try {
-            return encodeEnvelope(sequence, new JSONArray(), null, null, null);
+            return encodeEnvelope(sequence, new JSONArray(), false, null, null, null);
         } catch (final JSONException e) {
             throw new IllegalStateException("Could not encode empty weather envelope", e);
         }
@@ -95,10 +97,15 @@ public final class SapWeatherCodec {
         if (!hasUsableWeather(weather)) throw new IllegalArgumentException("WeatherSpec has no usable location/current conditions");
         if (timeZone == null) throw new IllegalArgumentException("Missing weather timezone");
         try {
-            final JSONObject city = weatherInfo(weather, timeZone);
+            final JSONObject city = weatherInfo(weather, timeZone, null);
+            final JSONObject currentLocation = weatherInfo(weather, timeZone, CURRENT_LOCATION_KEY);
+            // The watch lists the current location first; keep the named city as the selected entry.
+            city.put("CITY_ORDER_NUMBER", 1);
+            currentLocation.put("CITY_ORDER_NUMBER", 0);
             final JSONArray weatherInfo = new JSONArray();
             weatherInfo.put(city);
-            return encodeEnvelope(sequence, weatherInfo, city.getString("CITY_NAME"),
+            weatherInfo.put(currentLocation);
+            return encodeEnvelope(sequence, weatherInfo, true, city.getString("CITY_NAME"),
                     city.getDouble("CITY_TODAY_TEMP"), city.getInt("CITY_TODAY_ICON_NUM_CONVERTED"));
         } catch (final JSONException e) {
             throw new IllegalStateException("Could not encode WeatherSpec weather envelope", e);
@@ -106,10 +113,12 @@ public final class SapWeatherCodec {
     }
 
     private static EncodedWeatherEnvelope encodeEnvelope(final long sequence, final JSONArray weatherInfo,
+                                                          final boolean currentLocationPresent,
                                                           final String cityName, final Double currentTemperature,
                                                           final Integer convertedIcon) throws JSONException {
         final JSONObject envelope = new JSONObject();
-        envelope.put(SETTING_INFO, settings(cityName == null ? null : stableCityLocationKey(cityName)));
+        envelope.put(SETTING_INFO, settings(cityName == null ? null : stableCityLocationKey(cityName),
+                currentLocationPresent));
         envelope.put(WEATHER_INFO, weatherInfo);
         envelope.put(WEATHER_ACK_SEQ, sequence);
         final byte[] clear = envelope.toString(3).getBytes(StandardCharsets.UTF_8);
@@ -121,14 +130,15 @@ public final class SapWeatherCodec {
                 weatherInfo.length(), cityName, currentTemperature, convertedIcon);
     }
 
-    private static JSONObject settings(final String lastSelectedLocation) throws JSONException {
+    private static JSONObject settings(final String lastSelectedLocation,
+                                       final boolean currentLocationPresent) throws JSONException {
         final JSONObject settings = new JSONObject();
         settings.put("SETTING_TEMP_SCALE", 1);
         settings.put("SETTING_AUTO_REFRESH_TIME", 0);
         settings.put("SETTING_AUTO_REF_NEXT_TIME", 0);
         settings.put("SETTING_AUTO_SCROLL", 0);
         settings.put("SETTING_REFRESH_ENTERIN", 0);
-        settings.put("SETTING_CHECK_CURRENT_CITY_LOCATION", 0);
+        settings.put("SETTING_CHECK_CURRENT_CITY_LOCATION", currentLocationPresent ? 1 : 0);
         settings.put("SETTING_CURRENT_LOCATION_ERROR", 0);
         if (lastSelectedLocation != null) {
             settings.put("SETTING_LAST_SEL_LOCATION", lastSelectedLocation);
@@ -149,14 +159,15 @@ public final class SapWeatherCodec {
         return settings;
     }
 
-    private static JSONObject weatherInfo(final WeatherSpec weather, final TimeZone timeZone) throws JSONException {
+    private static JSONObject weatherInfo(final WeatherSpec weather, final TimeZone timeZone,
+                                          final String locationKey) throws JSONException {
         final long updateMillis = weather.getTimestamp() * 1000L;
         final int convertedIcon = SapWeatherIconMapper.toSamsungConvertedIcon(weather.getCurrentConditionCode());
         final JSONObject city = new JSONObject();
         final String cityName = weather.getLocation().trim();
         city.put("CITY_NAME", cityName);
         city.put("CITY_STATE", "");
-        city.put("CITY_LOC", stableCityLocationKey(cityName));
+        city.put("CITY_LOC", locationKey == null ? stableCityLocationKey(cityName) : locationKey);
         city.put("CITY_TIMEZONE", samsungTimeZone(timeZone, updateMillis));
         city.put("CITY_THEME_CODE", " ");
         city.put("CITY_SUMMER_TIME", timeZone.inDaylightTime(new Date(updateMillis)) ? 1 : 0);
@@ -307,11 +318,19 @@ public final class SapWeatherCodec {
         final JSONArray weather = root.optJSONArray(WEATHER_INFO);
         if (settings == null || weather == null) throw new IllegalArgumentException("Missing weather envelope fields");
         final JSONObject city = weather.length() == 0 ? null : weather.optJSONObject(0);
+        boolean currentLocationPresent = false;
+        for (int index = 0; index < weather.length(); index++) {
+            final JSONObject entry = weather.optJSONObject(index);
+            if (entry != null && CURRENT_LOCATION_KEY.equals(entry.optString("CITY_LOC", null))) {
+                currentLocationPresent = true;
+                break;
+            }
+        }
         final JSONArray daily = city == null ? null : city.optJSONArray("DAY");
         final JSONObject day = daily == null || daily.length() == 0 ? null : daily.optJSONObject(0);
         final JSONArray hourly = city == null ? null : city.optJSONArray("HOUR");
         final JSONObject hour = hourly == null || hourly.length() == 0 ? null : hourly.optJSONObject(0);
-        return new WeatherEnvelope(topLevelKeys(root), topLevelKeys(settings),
+        return new WeatherEnvelope(topLevelKeys(root), topLevelKeys(settings), currentLocationPresent,
                 settings.optInt("SETTING_AUTO_REFRESH_TIME", -1),
                 settings.optLong("SETTING_AUTO_REF_NEXT_TIME", Long.MIN_VALUE),
                 weather.length(), numericSequence(root),
@@ -508,6 +527,7 @@ public final class SapWeatherCodec {
     public static final class WeatherEnvelope {
         private final Set<String> topLevelKeys;
         private final Set<String> settingKeys;
+        private final boolean currentLocationPresent;
         private final int settingAutoRefreshTime;
         private final long settingAutoRefNextTime;
         private final int weatherInfoCount;
@@ -534,6 +554,7 @@ public final class SapWeatherCodec {
         private final HourlyWeatherInfo firstHour;
 
         private WeatherEnvelope(final Set<String> topLevelKeys, final Set<String> settingKeys,
+                                final boolean currentLocationPresent,
                                 final int settingAutoRefreshTime, final long settingAutoRefNextTime,
                                 final int weatherInfoCount, final long ackSequence,
                                 final String firstCityName, final String firstCityLocationKey,
@@ -551,6 +572,7 @@ public final class SapWeatherCodec {
                                 final HourlyWeatherInfo firstHour) {
             this.topLevelKeys = topLevelKeys;
             this.settingKeys = settingKeys;
+            this.currentLocationPresent = currentLocationPresent;
             this.settingAutoRefreshTime = settingAutoRefreshTime;
             this.settingAutoRefNextTime = settingAutoRefNextTime;
             this.weatherInfoCount = weatherInfoCount;
@@ -579,6 +601,7 @@ public final class SapWeatherCodec {
 
         public Set<String> getTopLevelKeys() { return topLevelKeys; }
         public Set<String> getSettingKeys() { return settingKeys; }
+        public boolean isCurrentLocationPresent() { return currentLocationPresent; }
         public int getSettingAutoRefreshTime() { return settingAutoRefreshTime; }
         public long getSettingAutoRefNextTime() { return settingAutoRefNextTime; }
         public int getWeatherInfoCount() { return weatherInfoCount; }
