@@ -67,6 +67,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.BatteryState;
 import nodomain.freeyourgadget.gadgetbridge.model.MusicSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.MusicStateSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+import nodomain.freeyourgadget.gadgetbridge.model.RecordedDataTypes;
 import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather;
 import nodomain.freeyourgadget.gadgetbridge.service.btbr.AbstractBTBRDeviceSupport;
@@ -269,6 +270,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     private boolean pedometerRichCapabilityResponded;
     private boolean commonSyncActivityDataPersisted;
     private boolean healthFetchManual;
+    private boolean healthFetchAutoReconnect;
     private boolean healthFetchReconnectPending;
     private boolean healthFetchResendHostRequest;
     private int healthFetchReconnectDataTypes;
@@ -4237,16 +4239,28 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     public synchronized void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
         // On-demand CommonSync is non-disruptive, so scheduled auto-fetch can use the same path.
         if (autoFetch) LOG.info("Gear S3 auto-fetch requested: using host-initiated CommonSync");
-        startHealthFetch(dataTypes, !autoFetch);
+        startHealthFetch(dataTypes, !autoFetch && isFullSyncRequest(dataTypes), autoFetch);
     }
 
     @Override
     public synchronized void onFetchRecordedData(final int dataTypes) {
-        startHealthFetch(dataTypes, true);
+        // Chart/activity screen refreshes must not recycle the link.
+        startHealthFetch(dataTypes, isFullSyncRequest(dataTypes), false);
     }
 
-    private synchronized void startHealthFetch(final int dataTypes, final boolean manual) {
-        LOG.info("Gear S3 health fetch requested: dataTypes={} manual={}", dataTypes, manual);
+    /** Only an explicit full sync (button, auto-fetch) may recover a stalled link. */
+    private static boolean isFullSyncRequest(final int dataTypes) {
+        return dataTypes == RecordedDataTypes.TYPE_SYNC || dataTypes == RecordedDataTypes.TYPE_ALL;
+    }
+
+    private synchronized void startHealthFetch(final int dataTypes, final boolean manual,
+                                               final boolean autoReconnect) {
+        LOG.info("Gear S3 health fetch requested: dataTypes={} manual={} auto={}", dataTypes, manual, autoReconnect);
+        if (healthFetchReconnectPending) {
+            // Opening the charts while the recovery reconnect is in flight must not cancel it.
+            LOG.info("Gear S3 health fetch: recovery reconnect in progress; folding request into pending fetch");
+            return;
+        }
         if (!GearS3HealthFetchState.requestsActivity(dataTypes)) {
             LOG.debug("Gear S3 health fetch ignored: no supported activity type requested");
             return;
@@ -4271,6 +4285,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         }
         if (!healthFetchState.begin(dataTypes)) return;
         healthFetchManual = manual;
+        healthFetchAutoReconnect = autoReconnect;
         healthFetchReconnectPending = false;
         healthFetchResendHostRequest = false;
         healthFetchReconnectDataTypes = dataTypes;
@@ -4429,7 +4444,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     /** Manual fetches always may reconnect; auto-fetch only when the data went stale. */
     private boolean healthFetchReconnectAllowed() {
         if (healthFetchManual) return true;
-        if (getDevice() == null) return false;
+        if (!healthFetchAutoReconnect || getDevice() == null) return false;
         final android.content.SharedPreferences prefs =
                 GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
         final long now = System.currentTimeMillis();
