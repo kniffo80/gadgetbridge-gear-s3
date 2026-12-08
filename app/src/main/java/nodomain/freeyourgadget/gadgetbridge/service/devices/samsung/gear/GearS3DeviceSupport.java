@@ -331,6 +331,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
                 healthFetchState.fail();
                 commonSyncState.fail();
+                clearPendingHealthFetch();
                 GB.signalActivityDataFinish(getDevice());
             }
         }
