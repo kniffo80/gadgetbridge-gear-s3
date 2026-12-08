@@ -268,11 +268,17 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     private boolean pedometerManagerCapabilityResponded;
     private boolean pedometerRichCapabilityResponded;
     private boolean commonSyncActivityDataPersisted;
+    private boolean healthFetchManual;
+    private boolean healthFetchReconnectPending;
+    private int healthFetchReconnectDataTypes;
     private static final long HEALTH_FETCH_TIMEOUT_MILLIS = 90_000L;
     private static final long COMMON_SYNC_EXPECTING_TIMEOUT_MILLIS = 90_000L;
     private static final long COMMON_SYNC_IDLE_TIMEOUT_MILLIS = 5_000L;
     private static final long HEALTH_FETCH_FINISH_FALLBACK_MILLIS = 30_000L;
     private static final long HEALTH_FETCH_RECONNECT_DELAY_MILLIS = 3_000L;
+    /** Auto-fetch may recycle the link at most this often; manual sync is never throttled. */
+    private static final long AUTO_FETCH_RECONNECT_INTERVAL_MILLIS = 6 * 60 * 60 * 1000L;
+    private static final String PREF_LAST_HEALTH_FETCH_RECONNECT = "gear_s3_last_health_fetch_reconnect";
     private final GearS3HealthFetchState healthFetchState = new GearS3HealthFetchState();
     private final GearS3CommonSyncState commonSyncState = new GearS3CommonSyncState();
     private final Handler healthFetchHandler = new Handler(Looper.getMainLooper());
@@ -297,6 +303,18 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         public void run() {
             synchronized (GearS3DeviceSupport.this) {
                 if (commonSyncState.isActive() || commonSyncState.isExpectingSync()) {
+                    return;
+                }
+                if (!healthFetchReconnectPending && healthFetchReconnectAllowed()) {
+                    // The watch's health provider stops answering host requests on long-lived
+                    // SAP sessions; only a fresh transport re-runs health negotiation.
+                    healthFetchReconnectPending = true;
+                    rememberHealthFetchReconnect();
+                    LOG.info("Gear S3 {} health fetch: no CommonSync on the long-lived link; recycling RFCOMM once",
+                            healthFetchManual ? "manual" : "auto");
+                    disconnect();
+                    getDevice().setUpdateState(GBDevice.State.WAITING_FOR_RECONNECT, getContext());
+                    GBApplication.deviceService(getDevice()).connect();
                     return;
                 }
                 LOG.info("Gear S3 health fetch: no CommonSync after refresh reconnect; assuming no new data");
@@ -446,6 +464,17 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
         healthFetchState.fail();
         commonSyncState.fail();
+        if (healthFetchReconnectPending) {
+            healthFetchReconnectPending = false;
+            final int reconnectDataTypes = healthFetchReconnectDataTypes;
+            healthFetchReconnectDataTypes = 0;
+            if (healthFetchState.begin(reconnectDataTypes)) {
+                healthFetchState.awaitingCommonSync();
+                healthFetchHandler.postDelayed(healthFetchTimeoutRunnable, HEALTH_FETCH_TIMEOUT_MILLIS);
+                healthFetchHandler.postDelayed(healthFetchFinishFallbackRunnable, HEALTH_FETCH_FINISH_FALLBACK_MILLIS);
+                LOG.info("Gear S3 health fetch resumed after reconnect: dataTypes={}", reconnectDataTypes);
+            }
+        }
         clearHostManagerAppCipher();
         clearPedometerAppCipher();
         healthDiagnostics.restart();
@@ -4188,12 +4217,16 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     public synchronized void onFetchRecordedData(final int dataTypes, final boolean autoFetch) {
         // On-demand CommonSync is non-disruptive, so scheduled auto-fetch can use the same path.
         if (autoFetch) LOG.info("Gear S3 auto-fetch requested: using host-initiated CommonSync");
-        onFetchRecordedData(dataTypes);
+        startHealthFetch(dataTypes, !autoFetch);
     }
 
     @Override
     public synchronized void onFetchRecordedData(final int dataTypes) {
-        LOG.info("Gear S3 health fetch requested: dataTypes={}", dataTypes);
+        startHealthFetch(dataTypes, true);
+    }
+
+    private synchronized void startHealthFetch(final int dataTypes, final boolean manual) {
+        LOG.info("Gear S3 health fetch requested: dataTypes={} manual={}", dataTypes, manual);
         if (!GearS3HealthFetchState.requestsActivity(dataTypes)) {
             LOG.debug("Gear S3 health fetch ignored: no supported activity type requested");
             return;
@@ -4217,6 +4250,9 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
             return;
         }
         if (!healthFetchState.begin(dataTypes)) return;
+        healthFetchManual = manual;
+        healthFetchReconnectPending = false;
+        healthFetchReconnectDataTypes = dataTypes;
         healthFetchState.awaitingCommonSync();
         healthFetchHandler.removeCallbacks(healthFetchTimeoutRunnable);
         healthFetchHandler.postDelayed(healthFetchTimeoutRunnable, HEALTH_FETCH_TIMEOUT_MILLIS);
@@ -4339,6 +4375,22 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         return sapClientId;
     }
 
+    /** Manual fetches always may reconnect; auto-fetch is throttled to avoid link churn. */
+    private boolean healthFetchReconnectAllowed() {
+        if (healthFetchManual) return true;
+        if (getDevice() == null) return false;
+        final long last = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
+                .getLong(PREF_LAST_HEALTH_FETCH_RECONNECT, 0L);
+        return System.currentTimeMillis() - last >= AUTO_FETCH_RECONNECT_INTERVAL_MILLIS;
+    }
+
+    private void rememberHealthFetchReconnect() {
+        if (getDevice() == null) return;
+        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                .putLong(PREF_LAST_HEALTH_FETCH_RECONNECT, System.currentTimeMillis())
+                .apply();
+    }
+
     private synchronized void recoverContactsConnection(final GearContactsService requester) {
         if (contactsService != requester || !isConnected()) return;
         // Called only after bounded Contacts-only recovery and with no active Contacts FT.
@@ -4427,6 +4479,8 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
         commonSyncState.fail();
         healthFetchState.fail();
+        healthFetchReconnectPending = false;
+        healthFetchReconnectDataTypes = 0;
         clearHostManagerAppCipher();
         clearPedometerAppCipher();
         secrets.clear();
