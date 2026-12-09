@@ -11,6 +11,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -296,6 +297,7 @@ public final class SapPedometerJsonProbe {
             findTableArrays(body, "com.samsung.shealth.sleep", sessionArrays, 0);
             final Map<String, Long> sessionEnds = new LinkedHashMap<>();
             final Map<String, long[]> sessionRanges = new LinkedHashMap<>();
+            final Set<String> sessionsFlaggedWithData = new HashSet<>();
             for (final JSONArray array : sessionArrays) {
                 for (int i = 0; i < array.length(); i++) {
                     final JSONObject session = array.optJSONObject(i);
@@ -308,10 +310,16 @@ public final class SapPedometerJsonProbe {
                         if (start != null && start > 0 && end > start) {
                             sessionRanges.put((String) uuid, new long[]{start, end});
                         }
+                        if (isTrueFlag(session.opt("has_sleep_data"))) {
+                            sessionsFlaggedWithData.add((String) uuid);
+                        }
                     }
                 }
             }
 
+            final int explicitStageRecords = records.size();
+            final Set<String> sessionsWithDataRows = new HashSet<>();
+            final Set<String> sessionsWithStages = new HashSet<>();
             final List<JSONArray> dataArrays = new ArrayList<>();
             findTableArraysContaining(body, "sleep_data", dataArrays, 0);
             for (final JSONArray array : dataArrays) {
@@ -321,18 +329,29 @@ public final class SapPedometerJsonProbe {
                         malformed++;
                         continue;
                     }
+                    final Object sleepUuid = data.opt("sleep_uuid");
+                    if (sleepUuid instanceof String) sessionsWithDataRows.add((String) sleepUuid);
                     final int before = records.size();
                     final int bad = appendSleepStatusStages(data, sessionEnds, uuids, records);
                     malformed += bad;
                     if (before == records.size() && bad == 0) duplicates++;
+                    if (records.size() > before && sleepUuid instanceof String) {
+                        sessionsWithStages.add((String) sleepUuid);
+                    }
                 }
             }
-            if (records.isEmpty()) {
-                // Gear S3 firmware reports a 0-100 sleep-depth value in sleep_status, not stage
-                // codes. Without an explicit sleep_stage table, still surface the session as
-                // light sleep so Gadgetbridge shows the night instead of dropping it entirely.
+            if (explicitStageRecords == 0) {
+                // A night can arrive without a usable sleep_status timeline (the watch then
+                // shows 0% for every stage). Surface such a session as light sleep so the night
+                // is not dropped just because other nights in the same chunk have a timeline.
+                // A session that announces sleep data the chunk does not carry is left to the
+                // chunk that does, so a timeline already stored is not overwritten.
                 for (final Map.Entry<String, long[]> entry : sessionRanges.entrySet()) {
-                    final String uuid = "sleep_session:" + entry.getKey();
+                    final String sessionUuid = entry.getKey();
+                    if (sessionsWithStages.contains(sessionUuid)) continue;
+                    if (sessionsFlaggedWithData.contains(sessionUuid)
+                            && !sessionsWithDataRows.contains(sessionUuid)) continue;
+                    final String uuid = "sleep_session:" + sessionUuid;
                     if (uuids.add(uuid)) {
                         records.add(new SleepStageRecord(uuid, entry.getValue()[0], entry.getValue()[1], 40002));
                     }
@@ -407,6 +426,12 @@ public final class SapPedometerJsonProbe {
         return 40002;
     }
 
+    private static boolean isTrueFlag(final Object value) {
+        if (value instanceof Number) return ((Number) value).intValue() == 1;
+        if (value instanceof Boolean) return (Boolean) value;
+        return "1".equals(value) || "true".equals(value);
+    }
+
     private static Long exactLongValue(final Object value) {
         if (!(value instanceof Number)) return null;
         final double number = ((Number) value).doubleValue();
@@ -460,6 +485,64 @@ public final class SapPedometerJsonProbe {
                 }
             }
             collectSleepTableShapes(child, out, depth + 1);
+        }
+    }
+
+    /** Debug aid: one compact line per sleep session and per sleep_data row. */
+    public static String describeSleepSessions(final Result result) {
+        if (result == null || !result.isValid()) return "[]";
+        final Object bodyValue = result.getTopLevel().get("body");
+        if (!(bodyValue instanceof String)) return "[]";
+        try {
+            final Object body = parseCommonSyncBody((String) bodyValue);
+            final List<String> out = new ArrayList<>();
+            final List<JSONArray> sessions = new ArrayList<>();
+            findTableArrays(body, "com.samsung.shealth.sleep", sessions, 0);
+            for (final JSONArray array : sessions) {
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject s = array.optJSONObject(i);
+                    if (s == null) continue;
+                    out.add("session " + s.opt("datauuid") + " " + s.opt("start_time") + ".." + s.opt("end_time")
+                            + " update=" + s.opt("update_time") + " hasData=" + s.opt("has_sleep_data")
+                            + " efficiency=" + s.opt("efficiency") + " extra=" + s.opt("extra_data"));
+                }
+            }
+            final List<JSONArray> data = new ArrayList<>();
+            findTableArraysContaining(body, "sleep_data", data, 0);
+            for (final JSONArray array : data) {
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject d = array.optJSONObject(i);
+                    if (d == null) continue;
+                    Object statusValue = d.opt("sleep_status");
+                    if (statusValue instanceof String) {
+                        try {
+                            statusValue = new JSONArray((String) statusValue);
+                        } catch (final JSONException ignored) {
+                        }
+                    }
+                    String statuses = String.valueOf(statusValue);
+                    if (statusValue instanceof JSONArray) {
+                        final JSONArray points = (JSONArray) statusValue;
+                        double min = Double.MAX_VALUE;
+                        double max = -Double.MAX_VALUE;
+                        for (int p = 0; p < points.length(); p++) {
+                            final JSONObject point = points.optJSONObject(p);
+                            final Object code = point == null ? null : point.opt("status");
+                            if (!(code instanceof Number)) continue;
+                            min = Math.min(min, ((Number) code).doubleValue());
+                            max = Math.max(max, ((Number) code).doubleValue());
+                        }
+                        statuses = "n=" + points.length() + (points.length() > 0 ? " status=" + min + ".." + max : "");
+                    } else if (statuses.length() > 80) {
+                        statuses = statuses.substring(0, 80) + "...";
+                    }
+                    out.add("data " + d.opt("datauuid") + " sleep=" + d.opt("sleep_uuid") + " start="
+                            + d.opt("start_time") + " update=" + d.opt("update_time") + " " + statuses);
+                }
+            }
+            return out.toString();
+        } catch (final JSONException | RuntimeException ignored) {
+            return "[]";
         }
     }
 

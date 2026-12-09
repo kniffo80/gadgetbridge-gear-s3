@@ -243,6 +243,53 @@ public class SapPedometerJsonProbeTest {
     }
 
     @Test
+    public void keepsANightWithoutTimelineNextToANightWithOne() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("com.samsung.shealth.sleep", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "night-with-stages").put("has_sleep_data", 1)
+                                .put("start_time", 1_000_000L).put("end_time", 1_600_000L))
+                        .put(new JSONObject().put("datauuid", "night-without-stages").put("has_sleep_data", 1)
+                                .put("start_time", 5_000_000L).put("end_time", 5_600_000L))
+                        .put(new JSONObject().put("datauuid", "night-without-data").put("has_sleep_data", 0)
+                                .put("start_time", 9_000_000L).put("end_time", 9_600_000L))))
+                .put(new JSONObject().put("com.samsung.shealth.sleep_data", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "data-1")
+                                .put("sleep_uuid", "night-with-stages").put("start_time", 1_000_000L)
+                                .put("sleep_status", "[{\"status\":90,\"start_time\":1000000}]"))
+                        .put(new JSONObject().put("datauuid", "data-2")
+                                .put("sleep_uuid", "night-without-stages").put("start_time", 5_000_000L)
+                                .put("sleep_status", "[]"))));
+        final String outer = new JSONObject().put("message", "REQUEST")
+                .put("body", body.toString()).toString();
+
+        final SapPedometerJsonProbe.SleepStageRecords sleep = SapPedometerJsonProbe.parseSleepStageRecords(
+                SapPedometerJsonProbe.parse(outer.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(3, sleep.getRecords().size());
+        assertEquals("data-1:1000000", sleep.getRecords().get(0).getDatauuid());
+        assertEquals("sleep_session:night-without-stages", sleep.getRecords().get(1).getDatauuid());
+        assertEquals(5_000_000L, sleep.getRecords().get(1).getStartTimeMs());
+        assertEquals(5_600_000L, sleep.getRecords().get(1).getEndTimeMs());
+        assertEquals(40002, sleep.getRecords().get(1).getStage());
+        assertEquals("sleep_session:night-without-data", sleep.getRecords().get(2).getDatauuid());
+    }
+
+    @Test
+    public void leavesASessionToTheChunkThatCarriesItsTimeline() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("com.samsung.shealth.sleep", new JSONArray()
+                        .put(new JSONObject().put("datauuid", "night").put("has_sleep_data", 1)
+                                .put("start_time", 1_000_000L).put("end_time", 1_600_000L))));
+        final String outer = new JSONObject().put("message", "REQUEST")
+                .put("body", body.toString()).toString();
+
+        final SapPedometerJsonProbe.SleepStageRecords sleep = SapPedometerJsonProbe.parseSleepStageRecords(
+                SapPedometerJsonProbe.parse(outer.getBytes(StandardCharsets.UTF_8)));
+
+        assertTrue(sleep.getRecords().isEmpty());
+    }
+
+    @Test
     public void mapsGearMotionSleepStatusToFourStages() throws org.json.JSONException {
         final JSONArray body = new JSONArray()
                 .put(new JSONObject().put("com.samsung.shealth.sleep", new JSONArray()

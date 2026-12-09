@@ -3184,6 +3184,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                     LOG.debug("Gear S3 CommonSync tables={}", SapPedometerJsonProbe.describeTables(result));
                     LOG.debug("Gear S3 CommonSync sleep shapes={}", SapPedometerJsonProbe.describeSleepTables(result));
                     LOG.debug("Gear S3 CommonSync sleep data={}", SapPedometerJsonProbe.describeSleepData(result));
+                    LOG.debug("Gear S3 CommonSync sleep sessions={}", SapPedometerJsonProbe.describeSleepSessions(result));
                 }
                 commonSyncActivityDataPersisted |= persistCommonSyncPedometerData(result);
                 commonSyncActivityDataPersisted |= persistCommonSyncHeartRateData(result);
