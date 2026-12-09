@@ -5,9 +5,13 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHandler;
@@ -19,6 +23,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.Sap
 
 /** Converts Samsung sleep-stage intervals into the per-minute samples used by sleep charts. */
 public final class GearS3SleepImporter {
+    private static final Logger LOG = LoggerFactory.getLogger(GearS3SleepImporter.class);
     private static final long MINUTE_MILLIS = 60_000L;
 
     private GearS3SleepImporter() {
@@ -70,15 +75,44 @@ public final class GearS3SleepImporter {
         }
     }
 
+    /**
+     * Sleep and step rows share one row per minute. A minute that already carries steps was
+     * spent awake, so the sleep sample must not replace it and drop those steps.
+     */
+    @NonNull
+    static List<GearS3ActivitySample> withoutStepMinutes(@NonNull final List<GearS3ActivitySample> samples,
+                                                         @NonNull final Set<Integer> stepTimestamps) {
+        if (stepTimestamps.isEmpty()) return samples;
+        final List<GearS3ActivitySample> kept = new ArrayList<>(samples.size());
+        for (final GearS3ActivitySample sample : samples) {
+            if (!stepTimestamps.contains(sample.getTimestamp())) kept.add(sample);
+        }
+        return kept;
+    }
+
     public static boolean persist(@NonNull final GBDevice device,
                                   @NonNull final List<SapPedometerJsonProbe.SleepStageRecord> records,
                                   @Nullable final Context context) {
         if (records.isEmpty()) return true;
+        final List<GearS3ActivitySample> samples = toSamples(records);
+        if (samples.isEmpty()) return true;
         try (DBHandler db = GBApplication.acquireDB()) {
             final GearS3ActivitySampleProvider provider =
                     new GearS3ActivitySampleProvider(device, db.getDaoSession());
-            return provider.persistSamples(toSamples(records), context);
+            int from = Integer.MAX_VALUE;
+            int to = Integer.MIN_VALUE;
+            for (final GearS3ActivitySample sample : samples) {
+                from = Math.min(from, sample.getTimestamp());
+                to = Math.max(to, sample.getTimestamp());
+            }
+            final List<GearS3ActivitySample> sleep =
+                    withoutStepMinutes(samples, provider.getStepTimestamps(from, to));
+            if (sleep.size() != samples.size()) {
+                LOG.info("Gear S3 sleep import skipped {} minutes that already carry steps", samples.size() - sleep.size());
+            }
+            return provider.persistSamples(sleep, context);
         } catch (final Exception e) {
+            LOG.error("Gear S3 sleep import failed", e);
             return false;
         }
     }

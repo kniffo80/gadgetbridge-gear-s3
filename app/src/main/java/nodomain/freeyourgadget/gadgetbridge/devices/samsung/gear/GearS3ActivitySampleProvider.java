@@ -7,15 +7,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import de.greenrobot.dao.AbstractDao;
 import de.greenrobot.dao.Property;
+import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
+import nodomain.freeyourgadget.gadgetbridge.entities.Device;
 import nodomain.freeyourgadget.gadgetbridge.entities.GearS3ActivitySample;
 import nodomain.freeyourgadget.gadgetbridge.entities.GearS3ActivitySampleDao;
 import nodomain.freeyourgadget.gadgetbridge.entities.GearS3HeartRateSample;
@@ -89,6 +94,23 @@ public class GearS3ActivitySampleProvider extends AbstractSampleProvider<GearS3A
                     timestampFrom, timestampTo, steps.size(), heartRates.size(), combined.size());
         }
         return combined;
+    }
+
+    /** Timestamps of stored rows that carry steps, between two timestamps (inclusive). */
+    @NonNull
+    public Set<Integer> getStepTimestamps(final int timestampFrom, final int timestampTo) {
+        final Device dbDevice = DBHelper.findDevice(getDevice(), getSession());
+        if (dbDevice == null) return Collections.emptySet();
+        final List<GearS3ActivitySample> rows = getSampleDao().queryBuilder()
+                .where(GearS3ActivitySampleDao.Properties.DeviceId.eq(dbDevice.getId()),
+                        GearS3ActivitySampleDao.Properties.Timestamp.ge(timestampFrom),
+                        GearS3ActivitySampleDao.Properties.Timestamp.le(timestampTo),
+                        GearS3ActivitySampleDao.Properties.Steps.gt(0))
+                .build().list();
+        final Set<Integer> timestamps = new HashSet<>();
+        for (final GearS3ActivitySample row : rows) timestamps.add(row.getTimestamp());
+        detachFromSession();
+        return timestamps;
     }
 
     /** Merge only detached chart samples; step rows in the database stay unchanged. */
