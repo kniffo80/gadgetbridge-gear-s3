@@ -115,6 +115,16 @@ public class GearS3ServiceControlResponseTest {
     }
 
     @Test
+    public void refusedHealthSessionKeepsTheLink() throws Exception {
+        when(connector.getState()).thenReturn(SapPedometerServiceConnector.State.PENDING);
+        doThrow(new IllegalStateException("Gear rejected watch pedometer connection, status=1"))
+                .when(connector).handleResponse(any(SapServiceConnectionResponse.class));
+        receive(response(SapPedometerServiceRegistration.PROFILE, SapServiceConnectionResponse.STATUS_REJECTED));
+        verify(connector).handleResponse(any(SapServiceConnectionResponse.class));
+        assertHealthy();
+    }
+
+    @Test
     public void malformedResponseIsStillRejectedByTheCodec() throws Exception {
         receive(new byte[]{SapServiceConnectionResponse.TYPE});
         verify(support).disconnect();

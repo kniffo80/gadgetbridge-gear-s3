@@ -69,13 +69,21 @@ public final class SapPedometerServiceConnector {
      * After answering the rich capability request the Gear tears down the phone-initiated
      * session and opens a provider-to-consumer session itself; rejecting that request leaves
      * CommonSync—and therefore health sync—permanently idle.
+     *
+     * <p>The watch only opens a session when it wants to talk, so its request also replaces a
+     * session the phone still considers open or is still negotiating: that one is stale.
      */
     public SapServiceConnectionResponse handlePeerRequest(final SapServiceConnectionRequest request,
                                                           final Set<Integer> externallyUsedSessions) {
-        final int status = validatePeerRequest(request, externallyUsedSessions == null
+        final Set<Integer> externallyUsed = new HashSet<>(externallyUsedSessions == null
                 ? Collections.<Integer>emptySet() : externallyUsedSessions);
+        // The session being replaced does not collide with its replacement.
+        externallyUsed.removeAll(reservedSessions);
+        final int status = validatePeerRequest(request, externallyUsed);
         if (status == SapServiceConnectionResponse.STATUS_SUCCESS) {
             final int sessionId = request.getSessions().get(0).getSessionId();
+            reservedSessions.clear();
+            pendingSessionId = -1;
             applicationSessionId = sessionId;
             reservedSessions.add(sessionId);
             peerInitiated = true;
@@ -89,7 +97,7 @@ public final class SapPedometerServiceConnector {
 
     private int validatePeerRequest(final SapServiceConnectionRequest request, final Set<Integer> externallyUsed) {
         final SapPedometerServiceRegistration.RemoteDescriptor remote = local.getRemoteProvider();
-        if (remote == null || request == null || state != State.IDLE
+        if (remote == null || request == null
                 || request.getAcceptorComponentId() != local.getComponentId()
                 || request.getInitiatorComponentId() != remote.getComponentId()
                 || !SapPedometerServiceRegistration.PROFILE.equals(request.getProfile())

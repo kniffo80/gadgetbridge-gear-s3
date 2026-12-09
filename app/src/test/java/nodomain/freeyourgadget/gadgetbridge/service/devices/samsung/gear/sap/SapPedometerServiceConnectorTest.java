@@ -52,11 +52,60 @@ public class SapPedometerServiceConnectorTest {
         assertEquals(0x5678, termination.getAcceptorComponentId());
         assertEquals(0x4567, termination.getInitiatorComponentId());
 
-        final SapServiceConnectionResponse collision = connector.handlePeerRequest(request, Collections.emptySet());
-        assertEquals(SapServiceConnectionResponse.STATUS_REJECTED, collision.getStatus());
         connector.handleTerminationResponse(new SapServiceConnectionTerminationResponse(0x4567, 0x5678,
                 SapPedometerServiceRegistration.PROFILE, SapServiceConnectionTerminationResponse.STATUS_SUCCESS));
         assertEquals(SapPedometerServiceConnector.State.IDLE, connector.getState());
+    }
+
+    @Test
+    public void watchInitiatedSessionReplacesAStalePhoneSession() {
+        final SapPedometerServiceConnector connector = new SapPedometerServiceConnector(configured(), new FixedRandom(312));
+        connector.createRequest(Collections.emptySet());
+        connector.handleResponse(new SapServiceConnectionResponse(0x5678, 0x4567,
+                SapPedometerServiceRegistration.PROFILE, 0, Collections.singletonList(313)));
+
+        // The caller's in-use set still contains the phone session that is being replaced.
+        final SapServiceConnectionResponse response = connector.handlePeerRequest(peerRequest(615),
+                new HashSet<>(Collections.singletonList(313)));
+
+        assertEquals(SapServiceConnectionResponse.STATUS_SUCCESS, response.getStatus());
+        assertTrue(connector.isApplicationSession(615));
+        assertFalse(connector.isApplicationSession(313));
+        // Terminations now address the watch-initiated connection.
+        assertTrue(connector.matchesPeerTermination(new SapServiceConnectionTermination(0x5678, 0x4567,
+                SapPedometerServiceRegistration.PROFILE)));
+    }
+
+    @Test
+    public void watchInitiatedSessionReplacesAPendingOrTerminatingSession() {
+        final SapPedometerServiceConnector pending = new SapPedometerServiceConnector(configured(), new FixedRandom(312));
+        pending.createRequest(Collections.emptySet());
+        assertEquals(SapServiceConnectionResponse.STATUS_SUCCESS,
+                pending.handlePeerRequest(peerRequest(615), Collections.emptySet()).getStatus());
+        assertTrue(pending.isApplicationSession(615));
+
+        final SapPedometerServiceConnector terminating = new SapPedometerServiceConnector(configured(), new FixedRandom(312));
+        terminating.handlePeerRequest(peerRequest(615), Collections.emptySet());
+        terminating.createTermination();
+        assertEquals(SapServiceConnectionResponse.STATUS_SUCCESS,
+                terminating.handlePeerRequest(peerRequest(616), Collections.emptySet()).getStatus());
+        assertEquals(SapPedometerServiceConnector.State.ESTABLISHED, terminating.getState());
+        assertTrue(terminating.isApplicationSession(616));
+    }
+
+    @Test
+    public void peerSessionStillCollidesWithOtherServices() {
+        final SapPedometerServiceConnector connector = new SapPedometerServiceConnector(configured(), new FixedRandom(312));
+        final SapServiceConnectionResponse response = connector.handlePeerRequest(peerRequest(615),
+                new HashSet<>(Collections.singletonList(615)));
+        assertEquals(SapServiceConnectionResponse.STATUS_SESSION_COLLISION, response.getStatus());
+        assertEquals(SapPedometerServiceConnector.State.IDLE, connector.getState());
+    }
+
+    private static SapServiceConnectionRequest peerRequest(final int sessionId) {
+        return new SapServiceConnectionRequest(0x4567, 0x5678, SapPedometerServiceRegistration.PROFILE,
+                Collections.singletonList(new SapServiceConnectionRequest.Session(
+                        sessionId, 999, new SapQosDescriptor(4, 0, 0), 0)));
     }
 
     @Test

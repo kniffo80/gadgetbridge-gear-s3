@@ -26,6 +26,8 @@ public final class SapPedometerCapabilityResponse {
      * watch-facing capability response uses this compatible version instead.
      */
     public static final long COMPATIBLE_SAMSUNG_HEALTH_VERSION = 7006011L;
+    /** Wearable-message version we negotiate; the watch then uses it in its CommonSync envelopes. */
+    public static final double MESSAGE_VERSION = 5.01d;
 
     private SapPedometerCapabilityResponse() { }
 
@@ -66,7 +68,7 @@ public final class SapPedometerCapabilityResponse {
 
             final JSONObject wearableMessage = new JSONObject();
             wearableMessage.put("message_support", true);
-            wearableMessage.put("message_version", 5.01d);
+            wearableMessage.put("message_version", MESSAGE_VERSION);
             wearableMessage.put("message_compression", true);
             wearableMessage.put("message_compression_format", "gzip");
             wearableMessage.put("message_size", 2000);

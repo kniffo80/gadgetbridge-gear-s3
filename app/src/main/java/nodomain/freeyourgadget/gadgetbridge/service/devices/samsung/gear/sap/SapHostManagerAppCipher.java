@@ -117,6 +117,18 @@ public final class SapHostManagerAppCipher {
     public synchronized long getTxSequence() { return txSequence; }
     public synchronized long getRxExpected() { return rxExpected; }
 
+    /**
+     * Continue a TX sequence from an earlier cipher with the same key. The peer keeps its replay
+     * threshold for the key, not per session, so a reset counter would be rejected as a replay.
+     */
+    public synchronized void continueTxSequence(final long nextSequence) {
+        requireActive();
+        if (nextSequence < 0 || nextSequence > UINT32_MAX + 1) {
+            throw new IllegalArgumentException("Invalid Host Manager AppCipher TX sequence");
+        }
+        if (nextSequence > txSequence) txSequence = nextSequence;
+    }
+
     public synchronized void clear() {
         if (key != null) Arrays.fill(key, (byte) 0);
         key = null;

@@ -59,6 +59,37 @@ public class SapHostManagerAppCipherTest {
         assertThrows(IllegalStateException.class, () -> receiver.unprotect(first));
     }
 
+    /**
+     * The watch keeps one replay threshold per health key across API999 sessions. A per-session
+     * cipher restarting at sequence 0 is dropped; one continuing the sequence is accepted.
+     */
+    @Test
+    public void continuedTxSequenceSurvivesAPeerThresholdKeptAcrossSessions() {
+        final SapHostManagerAppCipher watch = new SapHostManagerAppCipher(KEY);
+        final SapHostManagerAppCipher firstSession = new SapHostManagerAppCipher(KEY);
+        watch.unprotect(firstSession.protect(new byte[]{1}, IV));
+        final long next = firstSession.getTxSequence();
+
+        final byte[] restarted = new SapHostManagerAppCipher(KEY).protect(new byte[]{2}, IV);
+        assertThrows(IllegalArgumentException.class, () -> watch.unprotect(restarted));
+
+        final SapHostManagerAppCipher secondSession = new SapHostManagerAppCipher(KEY);
+        secondSession.continueTxSequence(next);
+        assertArrayEquals(new byte[]{3}, watch.unprotect(secondSession.protect(new byte[]{3}, IV)));
+        assertEquals(next + 1, secondSession.getTxSequence());
+    }
+
+    @Test
+    public void continueTxSequenceNeverMovesBackwardsAndRejectsInvalidValues() {
+        final SapHostManagerAppCipher cipher = new SapHostManagerAppCipher(KEY);
+        cipher.continueTxSequence(5);
+        cipher.continueTxSequence(2);
+        assertEquals(5, cipher.getTxSequence());
+        assertThrows(IllegalArgumentException.class, () -> cipher.continueTxSequence(-1));
+        cipher.clear();
+        assertThrows(IllegalStateException.class, () -> cipher.continueTxSequence(6));
+    }
+
     @Test
     public void compressedVectorHasTheDocumentedFrameDigest() throws Exception {
         final byte[] compressed = hex("789c6360a856ca2d4ef74c51b2522aaecc2bc9482dc94c8e4f2c2848ce2cc8482d8a2f4b4d2ec92f52d2514a492c4904aaa91805a360148c58a0540b009e0df12e");

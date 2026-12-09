@@ -14,6 +14,9 @@ public final class SapPedometerSecureEncoder {
         this.cipher = cipher;
     }
 
+    /** Sequence the next encoded frame will carry. */
+    public long getTxSequence() { return cipher.getTxSequence(); }
+
     public EncodedFrame encode(final byte[] applicationBytes) {
         if (applicationBytes == null || applicationBytes.length == 0) {
             throw new IllegalArgumentException("Missing health application payload");

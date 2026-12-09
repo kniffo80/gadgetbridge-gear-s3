@@ -1,5 +1,6 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -16,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import nodomain.freeyourgadget.gadgetbridge.devices.samsung.gear.GearS3HealthFetchState;
+import nodomain.freeyourgadget.gadgetbridge.model.RecordedDataTypes;
 import nodomain.freeyourgadget.gadgetbridge.service.btbr.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.SapHostManagerAppCipher;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.SapPedometerCapabilityResponse;
@@ -131,6 +134,52 @@ public class GearS3HealthCapabilityTest {
         set("pedometerSecureEncoder", new SapPedometerSecureDecoder(new SapHostManagerAppCipher(KEY)).encoder());
         receive(request());
         assertEquals(1, writes.size());
+    }
+
+    @Test
+    public void healthTxSequenceOutlivesTheSessionCipher() throws Exception {
+        receive(request()); // The rich response consumes TX sequence 0.
+        invoke("clearPedometerAppCipher", new Class<?>[0]);
+        assertEquals(1L, get("pedometerTxSequenceFloor"));
+    }
+
+    @Test
+    public void pendingFetchSendsRequestDataRightAfterTheRichCapabilityResponse() throws Exception {
+        ((GearS3HealthFetchState) get("healthFetchState")).begin(RecordedDataTypes.TYPE_ACTIVITY);
+        set("healthFetchHostRequestPending", true);
+
+        receive(request());
+
+        assertEquals(2, writes.size());
+        final SapPedometerSecureDecoder watchDecoder = new SapPedometerSecureDecoder(new SapHostManagerAppCipher(KEY));
+        final JSONObject capability = decodeWrite(watchDecoder, 0);
+        assertEquals(SapPedometerCapabilityResponse.RICH_RESPONSE, capability.getString("message_type"));
+        final JSONObject syncRequest = decodeWrite(watchDecoder, 1);
+        assertEquals("REQUEST", syncRequest.getString("message"));
+        // Compressed like the watch's own bodies; a plain JSON body is silently dropped by the watch.
+        assertEquals("REQUEST_DATA", new JSONArray(gunzipBase64(syncRequest.getString("body"))).getJSONObject(1)
+                .getJSONArray("message_info").getJSONObject(0).getString("action"));
+        assertFalse((Boolean) get("healthFetchHostRequestPending"));
+    }
+
+    private static String gunzipBase64(final String body) throws Exception {
+        try (java.util.zip.GZIPInputStream input = new java.util.zip.GZIPInputStream(
+                new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(body)))) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private JSONObject decodeWrite(final SapPedometerSecureDecoder decoder, final int index) throws Exception {
+        final List<SapPostAuthRecord> frames = new SapPostAuthRecordCodec().accept(writes.get(index));
+        final SapPedometerSecureDecoder.Result decoded = decoder.decode(frames.get(0).getBody());
+        assertTrue(decoded.getError(), decoded.isValid());
+        return new JSONObject(new String(decoded.getApplicationBytes(), StandardCharsets.UTF_8));
+    }
+
+    private Object get(final String name) throws Exception {
+        final Field field = GearS3DeviceSupport.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(support);
     }
 
     private JSONObject request() throws Exception {

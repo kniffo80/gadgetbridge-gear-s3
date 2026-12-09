@@ -1,6 +1,7 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -10,6 +11,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import org.robolectric.RobolectricTestRunner;
+
+// Robolectric: CommonSync bodies are base64(gzip) via android.util.Base64.
+@RunWith(RobolectricTestRunner.class)
 public class SapPedometerJsonProbeTest {
     @Test
     public void decodesUtf8AndIdentifiesGearSyncCommand() {
@@ -62,9 +67,129 @@ public class SapPedometerJsonProbeTest {
         assertEquals("RESPONSE", responseObject.getString("message"));
         assertEquals(8, responseObject.getInt("sequence_num"));
         assertEquals("DATA", responseObject.getString("type"));
-        final org.json.JSONArray responseArray = new org.json.JSONArray(responseObject.getString("body"));
+        final org.json.JSONArray responseArray = new org.json.JSONArray(body(responseObject));
         assertEquals("SYNC_DATA", responseArray.getJSONObject(1).getJSONArray("message_info").getJSONObject(0).getString("action"));
         assertEquals("SUCCESS", responseArray.getJSONObject(1).getJSONArray("message_info").getJSONObject(0).getString("result"));
+    }
+
+    @Test
+    public void commonSyncReadsDeviceInfoLikeSamsungHealth() throws org.json.JSONException {
+        // Samsung Health's WearableSyncHandler takes the chunk window and last_sync_time from device_info.
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("device_info", new JSONArray().put(new JSONObject()
+                        .put("device", "Gear S3").put("last_sync_time", 1765280000000L)
+                        .put("start_time", 5L).put("end_time", 6L).put("is_last_chunk", false))))
+                .put(new JSONObject().put("message_info", new JSONArray().put(new JSONObject()
+                        .put("action", "SYNC_DATA"))));
+        final SapPedometerJsonProbe.CommonSync sync = SapPedometerJsonProbe.inspectCommonSync(
+                SapPedometerJsonProbe.parse(watchMessage("REQUEST", body.toString(), 9)));
+        assertEquals("SYNC_DATA", sync.getAction());
+        assertEquals(1765280000000L, ((Number) sync.getLastSyncTime()).longValue());
+        assertEquals(5L, ((Number) sync.getStartTime()).longValue());
+        assertEquals(Boolean.FALSE, sync.getLastChunk());
+    }
+
+    @Test
+    public void recognisesTheWatchAnswerToRequestData() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("device_info", new JSONArray().put(new JSONObject().put("device", "Gear S3"))))
+                .put(new JSONObject().put("message_info", new JSONArray().put(new JSONObject()
+                        .put("action", "REQUEST_DATA").put("result", "SUCCESS"))));
+        final SapPedometerJsonProbe.CommonSyncResponse direct = SapPedometerJsonProbe.inspectCommonSyncResponse(
+                SapPedometerJsonProbe.parse(watchMessage("RESPONSE", body.toString(), 11)));
+        assertEquals("REQUEST_DATA", direct.getAction());
+        assertTrue(direct.isSuccess());
+        assertEquals(11, ((Number) direct.getSequence()).intValue());
+
+        final String wrapped = new JSONObject().put("SYNC_RESPONSE", new JSONArray()
+                .put(new JSONObject().put("message_info", new JSONArray().put(new JSONObject()
+                        .put("action", "REQUEST_DATA").put("result", "OOBE_ERROR"))))).toString();
+        final SapPedometerJsonProbe.CommonSyncResponse refused = SapPedometerJsonProbe.inspectCommonSyncResponse(
+                SapPedometerJsonProbe.parse(watchMessage("RESPONSE", wrapped, 12)));
+        assertEquals("OOBE_ERROR", refused.getResult());
+        assertFalse(refused.isSuccess());
+
+        // A watch REQUEST is CommonSync data, not an answer.
+        assertEquals(null, SapPedometerJsonProbe.inspectCommonSyncResponse(
+                SapPedometerJsonProbe.parse(watchMessage("REQUEST", body.toString(), 13))));
+    }
+
+    @Test
+    public void hostMessagesEchoTheWatchLastSyncTime() throws org.json.JSONException {
+        final JSONObject request = new JSONObject(new String(
+                SapPedometerJsonProbe.hostCommonSyncRequest(3, 1765280000000L), StandardCharsets.UTF_8));
+        assertEquals(1765280000000L, new JSONArray(body(request)).getJSONObject(0)
+                .getJSONArray("device_info").getJSONObject(0).getLong("last_sync_time"));
+        final JSONObject ack = new JSONObject(new String(
+                SapPedometerJsonProbe.commonSyncSuccessResponse(4, "SYNC_DATA", 1765280000000L), StandardCharsets.UTF_8));
+        assertEquals(1765280000000L, new JSONArray(body(ack)).getJSONObject(0)
+                .getJSONArray("device_info").getJSONObject(0).getLong("last_sync_time"));
+    }
+
+    @Test
+    public void commonSyncBodiesAreCompressedLikeTheWatchSendsThem() throws org.json.JSONException {
+        // The capability response announces gzip message compression; the watch only reads
+        // base64(gzip(JSON)) bodies, as Samsung Health sends them.
+        final JSONObject request = new JSONObject(new String(
+                SapPedometerJsonProbe.hostCommonSyncRequest(3, 0L), StandardCharsets.UTF_8));
+        final JSONObject ack = new JSONObject(new String(
+                SapPedometerJsonProbe.commonSyncSuccessResponse(4, "SYNC_DATA"), StandardCharsets.UTF_8));
+        for (final JSONObject message : new JSONObject[]{request, ack}) {
+            final String raw = message.getString("body");
+            assertTrue(raw, raw.startsWith("H4sI"));
+            assertFalse(raw.contains("\n"));
+            assertEquals('[', SapPedometerJsonProbe.decodeCompressedBody(raw).charAt(0));
+        }
+    }
+
+    @Test
+    public void ackMirrorsTheEnvelopeOfTheWatchRequest() throws org.json.JSONException {
+        final JSONArray body = new JSONArray()
+                .put(new JSONObject().put("device_info", new JSONArray().put(new JSONObject().put("is_last_chunk", false))))
+                .put(new JSONObject().put("message_info", new JSONArray().put(new JSONObject().put("action", "SYNC_DATA"))));
+        final byte[] watch = new JSONObject().put("message", "REQUEST")
+                .put("sender", "com.samsung.tizengear.app.shealth.wearable.syncmanager")
+                .put("receiver", "com.samsung.android.app.shealth.wearable.syncmanager")
+                .put("version", 5.01).put("device", "10042").put("sequence_num", 77)
+                .put("type", "DATA").put("body", SapPedometerJsonProbe.encodeCompressedBody(body.toString()))
+                .toString().getBytes(StandardCharsets.UTF_8);
+        final SapPedometerJsonProbe.Result request = SapPedometerJsonProbe.parse(watch);
+        assertTrue(SapPedometerJsonProbe.hasCompressedBody(request));
+        assertEquals(Boolean.FALSE, SapPedometerJsonProbe.inspectCommonSync(request).getLastChunk());
+
+        final JSONObject ack = new JSONObject(new String(SapPedometerJsonProbe.commonSyncSuccessResponse(
+                request, "SYNC_DATA", 1765280000000L), StandardCharsets.UTF_8));
+        assertEquals("RESPONSE", ack.getString("message"));
+        assertEquals("com.samsung.android.app.shealth.wearable.syncmanager", ack.getString("sender"));
+        assertEquals("com.samsung.tizengear.app.shealth.wearable.syncmanager", ack.getString("receiver"));
+        assertEquals(5.01d, ack.getDouble("version"), 0.0d);
+        assertEquals("10042", ack.getString("device"));
+        assertEquals(77, ack.getInt("sequence_num"));
+        assertEquals("DATA", ack.getString("type"));
+        final JSONObject info = new JSONArray(body(ack)).getJSONObject(1)
+                .getJSONArray("message_info").getJSONObject(0);
+        assertEquals("SYNC_DATA", info.getString("action"));
+        assertEquals("SUCCESS", info.getString("result"));
+
+        final JSONObject host = new JSONObject(new String(SapPedometerJsonProbe.hostCommonSyncRequest(
+                9, 0L, 5.01d, "10042"), StandardCharsets.UTF_8));
+        assertEquals(5.01d, host.getDouble("version"), 0.0d);
+        assertEquals("10042", host.getString("device"));
+        assertFalse(new JSONArray(body(host)).getJSONObject(1).getJSONArray("message_info")
+                .getJSONObject(0).has("result"));
+    }
+
+    private static String body(final JSONObject message) throws org.json.JSONException {
+        return SapPedometerJsonProbe.decodeCompressedBody(message.getString("body"));
+    }
+
+    private static byte[] watchMessage(final String message, final String body, final int sequence)
+            throws org.json.JSONException {
+        return new JSONObject().put("message", message)
+                .put("sender", "com.samsung.tizengear.app.shealth.wearable.syncmanager")
+                .put("receiver", "com.samsung.android.app.shealth.wearable.syncmanager")
+                .put("version", 4.51).put("device", "10038").put("sequence_num", sequence)
+                .put("type", "DATA").put("body", body).toString().getBytes(StandardCharsets.UTF_8);
     }
 
     @Test
@@ -149,8 +274,8 @@ public class SapPedometerJsonProbeTest {
         final JSONObject request = new JSONObject(new String(
                 SapPedometerJsonProbe.hostCommonSyncRequest(7L, 0L), StandardCharsets.UTF_8));
         assertEquals("REQUEST", request.getString("message"));
-        assertEquals(4.51d, request.getDouble("version"), 0.00001d);
-        final JSONArray body = new JSONArray(request.getString("body"));
+        assertEquals(5.01d, request.getDouble("version"), 0.00001d);
+        final JSONArray body = new JSONArray(body(request));
         assertEquals("Gadgetbridge",
                 body.getJSONObject(0).getJSONArray("device_info").getJSONObject(0).getString("device"));
         assertEquals("REQUEST_DATA",
@@ -165,7 +290,7 @@ public class SapPedometerJsonProbeTest {
         assertEquals(21, responseObject.getInt("sequence_num"));
         assertEquals("DATA", responseObject.getString("type"));
 
-        final String body = responseObject.getString("body");
+        final String body = body(responseObject);
         final org.json.JSONArray responseArray = new org.json.JSONArray(body);
         assertEquals(2, responseArray.length());
         assertEquals("REQUEST_DATA", responseArray.getJSONObject(1).getJSONArray("message_info")

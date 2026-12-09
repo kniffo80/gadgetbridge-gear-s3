@@ -171,6 +171,12 @@ public final class SapPedometerSecureDecoder {
 
     public SapPedometerSecureEncoder encoder() { return new SapPedometerSecureEncoder(cipher); }
 
+    /** Next TX sequence of the shared health cipher. */
+    public long getTxSequence() { return cipher.getTxSequence(); }
+
+    /** See {@link SapHostManagerAppCipher#continueTxSequence(long)}. */
+    public void continueTxSequence(final long nextSequence) { cipher.continueTxSequence(nextSequence); }
+
     private static long sequence(final byte[] sdkBody) {
         if (sdkBody == null || sdkBody.length < 1 + SapHostManagerAppCipher.OVERHEAD) return -1;
         final int offset = sdkBody.length - SapHostManagerAppCipher.MAC_LENGTH - 4;

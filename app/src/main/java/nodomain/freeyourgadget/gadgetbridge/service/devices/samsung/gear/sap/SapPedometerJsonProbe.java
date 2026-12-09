@@ -106,11 +106,21 @@ public final class SapPedometerJsonProbe {
             final List<String> arraySummaries = new ArrayList<>();
             String action = null;
             Object start = JSONObject.NULL, end = JSONObject.NULL, last = JSONObject.NULL, lastChunk = JSONObject.NULL;
+            // Samsung Health reads the chunk window and last_sync_time from device_info.
+            Object deviceStart = null, deviceEnd = null, deviceLast = null, deviceLastChunk = null;
             for (int i = 0; i < request.length(); i++) {
                 final JSONObject element = request.optJSONObject(i);
                 if (element == null) continue;
                 elementKeys.addAll(jsonKeys(element));
                 collectArrays(element, "SYNC_REQUEST[" + i + "]", arraySummaries, representativeFields, 0);
+                final JSONArray deviceInfo = element.optJSONArray("device_info");
+                final JSONObject device = deviceInfo == null ? null : deviceInfo.optJSONObject(0);
+                if (device != null) {
+                    if (device.has("start_time")) deviceStart = device.opt("start_time");
+                    if (device.has("end_time")) deviceEnd = device.opt("end_time");
+                    if (device.has("last_sync_time")) deviceLast = device.opt("last_sync_time");
+                    if (device.has("is_last_chunk")) deviceLastChunk = device.opt("is_last_chunk");
+                }
                 final JSONArray messageInfo = element.optJSONArray("message_info");
                 if (messageInfo == null || messageInfo.length() == 0) continue;
                 final JSONObject info = messageInfo.optJSONObject(0);
@@ -125,9 +135,51 @@ public final class SapPedometerJsonProbe {
                 if (info.has("last_sync_time")) last = info.opt("last_sync_time");
                 if (info.has("is_last_chunk")) lastChunk = info.opt("is_last_chunk");
             }
+            if (deviceStart != null) start = deviceStart;
+            if (deviceEnd != null) end = deviceEnd;
+            if (deviceLast != null) last = deviceLast;
+            if (deviceLastChunk != null) lastChunk = deviceLastChunk;
             return new CommonSync(result.getTopLevel(), bodyKeys, request.length(), elementKeys,
                     representativeFields, arraySummaries, action, start, end, last, lastChunk,
                     result.getTopLevel().get("sequence_num"));
+        } catch (final JSONException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * The watch's answer to a phone-initiated CommonSync request: a RESPONSE from its sync manager
+     * whose message_info carries the action and result. Returns null for anything else.
+     */
+    public static CommonSyncResponse inspectCommonSyncResponse(final Result result) {
+        if (result == null || !result.isValid()) return null;
+        final Map<String, Object> top = result.getTopLevel();
+        final Object bodyValue = top.get("body");
+        if (!"RESPONSE".equals(String.valueOf(top.get("message")))
+                || !"com.samsung.tizengear.app.shealth.wearable.syncmanager".equals(String.valueOf(top.get("sender")))
+                || !(bodyValue instanceof String)) {
+            return null;
+        }
+        try {
+            final String decodedBody = decodeCompressedBody((String) bodyValue);
+            JSONArray body;
+            try {
+                body = new JSONObject(decodedBody).optJSONArray("SYNC_RESPONSE");
+            } catch (final JSONException notWrappedObject) {
+                body = new JSONArray(decodedBody);
+            }
+            if (body == null) return null;
+            String action = null, outcome = null;
+            for (int i = 0; i < body.length(); i++) {
+                final JSONObject element = body.optJSONObject(i);
+                final JSONArray messageInfo = element == null ? null : element.optJSONArray("message_info");
+                final JSONObject info = messageInfo == null ? null : messageInfo.optJSONObject(0);
+                if (info == null) continue;
+                action = nullableString(info, "action");
+                outcome = nullableString(info, "result");
+                break;
+            }
+            return action == null ? null : new CommonSyncResponse(action, outcome, top.get("sequence_num"));
         } catch (final JSONException | RuntimeException ignored) {
             return null;
         }
@@ -513,7 +565,7 @@ public final class SapPedometerJsonProbe {
      * V5.01 wearable-message capability the watch switches to a base64(gzip(JSON))
      * body, which starts with the gzip magic "H4sI" in base64.
      */
-    private static String decodeCompressedBody(final String bodyValue) {
+    static String decodeCompressedBody(final String bodyValue) {
         if (bodyValue == null || !bodyValue.startsWith("H4sI")) return bodyValue;
         try {
             final byte[] compressed = android.util.Base64.decode(bodyValue, android.util.Base64.DEFAULT);
@@ -619,36 +671,41 @@ public final class SapPedometerJsonProbe {
         }
     }
 
+    /** Samsung Health's CommonSync endpoints on either side. */
+    public static final String HOST_SYNC_MANAGER = "com.samsung.android.app.shealth.wearable.syncmanager";
+    public static final String WATCH_SYNC_MANAGER = "com.samsung.tizengear.app.shealth.wearable.syncmanager";
     /**
-     * Host-initiated CommonSync request. Experimental: asks the Gear's sync manager for its
-     * backlog since {@code lastSyncTime} without tearing down the RFCOMM link.
+     * Envelope used before the watch has sent any CommonSync message: the wearable-message
+     * version our capability response negotiates (and the Gear S3 then uses), and its device id.
+     */
+    public static final double DEFAULT_ENVELOPE_VERSION = SapPedometerCapabilityResponse.MESSAGE_VERSION;
+    public static final String DEFAULT_ENVELOPE_DEVICE = "10038";
+
+    /**
+     * Phone-initiated CommonSync request, as Samsung Health sends it (WearableSyncHandler):
+     * REQUEST_DATA with the watch's own last reported last_sync_time. The watch answers with a
+     * RESPONSE and then pushes its backlog as SYNC_DATA chunks.
      */
     public static byte[] hostCommonSyncRequest(final Object sequence, final long lastSyncTime) {
+        return hostCommonSyncRequest(sequence, lastSyncTime, DEFAULT_ENVELOPE_VERSION, DEFAULT_ENVELOPE_DEVICE);
+    }
+
+    /**
+     * Like {@link #hostCommonSyncRequest(Object, long)}, with the envelope version and device the
+     * watch itself uses (Samsung Health takes both from the negotiated device capability).
+     */
+    public static byte[] hostCommonSyncRequest(final Object sequence, final long lastSyncTime,
+                                               final Object envelopeVersion, final Object envelopeDevice) {
         try {
-            final JSONObject deviceInfo = new JSONObject();
-            deviceInfo.put("device", "Gadgetbridge");
-            deviceInfo.put("device_type", 0);
-            deviceInfo.put("version", 4.51d);
-            deviceInfo.put("last_sync_time", lastSyncTime);
-            final JSONArray deviceInfoArray = new JSONArray().put(deviceInfo);
-
-            final JSONObject messageInfo = new JSONObject();
-            messageInfo.put("action", "REQUEST_DATA");
-            final JSONArray messageInfoArray = new JSONArray().put(messageInfo);
-
-            final JSONArray body = new JSONArray();
-            body.put(new JSONObject().put("device_info", deviceInfoArray));
-            body.put(new JSONObject().put("message_info", messageInfoArray));
-
             final JSONObject outer = new JSONObject();
             outer.put("message", "REQUEST");
-            outer.put("sender", "com.samsung.android.app.shealth.wearable.syncmanager");
-            outer.put("receiver", "com.samsung.tizengear.app.shealth.wearable.syncmanager");
-            outer.put("version", 4.51d);
-            outer.put("device", "10038");
-            if (sequence != null && sequence != JSONObject.NULL) outer.put("sequence_num", sequence);
+            outer.put("sender", HOST_SYNC_MANAGER);
+            outer.put("receiver", WATCH_SYNC_MANAGER);
+            outer.put("version", present(envelopeVersion) ? envelopeVersion : DEFAULT_ENVELOPE_VERSION);
+            outer.put("device", present(envelopeDevice) ? envelopeDevice : DEFAULT_ENVELOPE_DEVICE);
+            if (present(sequence)) outer.put("sequence_num", sequence);
             outer.put("type", "DATA");
-            outer.put("body", body.toString());
+            outer.put("body", encodeCompressedBody(commonSyncBody("REQUEST_DATA", null, lastSyncTime)));
             return outer.toString().getBytes(StandardCharsets.UTF_8);
         } catch (final JSONException e) {
             throw new IllegalStateException("Unable to build CommonSync request", e);
@@ -660,38 +717,97 @@ public final class SapPedometerJsonProbe {
         return commonSyncSuccessResponse(sequence, "SYNC_DATA");
     }
 
-    /** Exact V4.51 response envelope for a supported CommonSync action. */
+    /** V4.51 response envelope for a supported CommonSync action. */
     public static byte[] commonSyncSuccessResponse(final Object sequence, final String action) {
+        return commonSyncSuccessResponse(sequence, action, 0L);
+    }
+
+    public static byte[] commonSyncSuccessResponse(final Object sequence, final String action,
+                                                   final long lastSyncTime) {
+        final Map<String, Object> request = new LinkedHashMap<>();
+        request.put("sender", WATCH_SYNC_MANAGER);
+        request.put("receiver", HOST_SYNC_MANAGER);
+        request.put("version", DEFAULT_ENVELOPE_VERSION);
+        request.put("device", DEFAULT_ENVELOPE_DEVICE);
+        request.put("sequence_num", sequence);
+        request.put("type", "DATA");
+        return commonSyncSuccessResponse(request, action, lastSyncTime);
+    }
+
+    /**
+     * Answer to a watch CommonSync REQUEST, built like Samsung Health's response (cyn.h): the
+     * envelope mirrors the request (sender and receiver swapped; version, device, sequence_num
+     * and type copied) and the body echoes the last_sync_time the watch reported.
+     */
+    public static byte[] commonSyncSuccessResponse(final Result request, final String action,
+                                                   final long lastSyncTime) {
+        return commonSyncSuccessResponse(request.getTopLevel(), action, lastSyncTime);
+    }
+
+    private static byte[] commonSyncSuccessResponse(final Map<String, Object> request, final String action,
+                                                    final long lastSyncTime) {
         try {
-            final JSONObject deviceInfo = new JSONObject();
-            deviceInfo.put("device", "Gadgetbridge");
-            deviceInfo.put("device_type", 0);
-            deviceInfo.put("version", 4.51d);
-            deviceInfo.put("last_sync_time", 0L);
-            final JSONArray deviceInfoArray = new JSONArray().put(deviceInfo);
-
-            final JSONObject messageInfo = new JSONObject();
-            messageInfo.put("action", action);
-            messageInfo.put("result", "SUCCESS");
-            final JSONArray messageInfoArray = new JSONArray().put(messageInfo);
-
-            final JSONArray responseArray = new JSONArray();
-            responseArray.put(new JSONObject().put("device_info", deviceInfoArray));
-            responseArray.put(new JSONObject().put("message_info", messageInfoArray));
-
             final JSONObject outer = new JSONObject();
             outer.put("message", "RESPONSE");
-            outer.put("sender", "com.samsung.android.app.shealth.wearable.syncmanager");
-            outer.put("receiver", "com.samsung.tizengear.app.shealth.wearable.syncmanager");
-            outer.put("version", 4.51d);
-            outer.put("device", "10038");
-            if (sequence != null && sequence != JSONObject.NULL) outer.put("sequence_num", sequence);
-            outer.put("type", "DATA");
-            outer.put("body", responseArray.toString());
+            outer.put("sender", stringOr(request.get("receiver"), HOST_SYNC_MANAGER));
+            outer.put("receiver", stringOr(request.get("sender"), WATCH_SYNC_MANAGER));
+            outer.put("version", present(request.get("version")) ? request.get("version") : DEFAULT_ENVELOPE_VERSION);
+            outer.put("device", present(request.get("device")) ? request.get("device") : DEFAULT_ENVELOPE_DEVICE);
+            if (present(request.get("sequence_num"))) outer.put("sequence_num", request.get("sequence_num"));
+            outer.put("type", stringOr(request.get("type"), "DATA"));
+            outer.put("body", encodeCompressedBody(commonSyncBody(action, "SUCCESS", lastSyncTime)));
             return outer.toString().getBytes(StandardCharsets.UTF_8);
         } catch (final JSONException e) {
             throw new IllegalStateException("Unable to build CommonSync response", e);
         }
+    }
+
+    /** CommonSync body as Samsung Health builds it (yzn.b): device_info, then message_info. */
+    private static String commonSyncBody(final String action, final String result, final long lastSyncTime)
+            throws JSONException {
+        final JSONObject deviceInfo = new JSONObject();
+        deviceInfo.put("device", "Gadgetbridge");
+        deviceInfo.put("device_type", 0);
+        deviceInfo.put("version", 4.51d);
+        deviceInfo.put("last_sync_time", lastSyncTime);
+
+        final JSONObject messageInfo = new JSONObject();
+        messageInfo.put("action", action);
+        if (result != null) messageInfo.put("result", result);
+
+        final JSONArray body = new JSONArray();
+        body.put(new JSONObject().put("device_info", new JSONArray().put(deviceInfo)));
+        body.put(new JSONObject().put("message_info", new JSONArray().put(messageInfo)));
+        return body.toString();
+    }
+
+    /**
+     * Our capability response announces gzip message compression, so the watch sends its bodies
+     * as base64(gzip(JSON)) and only accepts ours in the same form, as Samsung Health sends them.
+     */
+    static String encodeCompressedBody(final String json) {
+        final java.io.ByteArrayOutputStream compressed = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(compressed)) {
+            gzip.write(json.getBytes(StandardCharsets.UTF_8));
+        } catch (final java.io.IOException e) {
+            throw new IllegalStateException("Unable to compress CommonSync body", e);
+        }
+        return android.util.Base64.encodeToString(compressed.toByteArray(), android.util.Base64.NO_WRAP);
+    }
+
+    /** Whether a watch message carries its body in the compressed form. */
+    public static boolean hasCompressedBody(final Result result) {
+        if (result == null || !result.isValid()) return false;
+        final Object body = result.getTopLevel().get("body");
+        return body instanceof String && ((String) body).startsWith("H4sI");
+    }
+
+    private static boolean present(final Object value) {
+        return value != null && value != JSONObject.NULL;
+    }
+
+    private static String stringOr(final Object value, final String fallback) {
+        return present(value) ? String.valueOf(value) : fallback;
     }
 
     private static String nullableString(final JSONObject object, final String key) {
@@ -752,6 +868,20 @@ public final class SapPedometerJsonProbe {
         public Object getLastReceiveTime() { return lastReceiveTime; }
         public Object getLastSendTime() { return lastSendTime; }
         public List<Record> getRecords() { return records; }
+    }
+
+    public static final class CommonSyncResponse {
+        private final String action, result;
+        private final Object sequence;
+
+        private CommonSyncResponse(final String action, final String result, final Object sequence) {
+            this.action = action; this.result = result; this.sequence = sequence;
+        }
+
+        public String getAction() { return action; }
+        public String getResult() { return result; }
+        public Object getSequence() { return sequence; }
+        public boolean isSuccess() { return "SUCCESS".equals(result); }
     }
 
     public static final class CommonSync {
