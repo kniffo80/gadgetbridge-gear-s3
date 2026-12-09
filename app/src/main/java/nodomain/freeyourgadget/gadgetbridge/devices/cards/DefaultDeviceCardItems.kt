@@ -1,8 +1,10 @@
 package nodomain.freeyourgadget.gadgetbridge.devices.cards
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
@@ -12,6 +14,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.jaredrummler.android.colorpicker.ColorPickerDialog
@@ -31,6 +34,8 @@ import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice
 import nodomain.freeyourgadget.gadgetbridge.model.DeviceType
 import nodomain.freeyourgadget.gadgetbridge.model.FindDeviceTarget
 import nodomain.freeyourgadget.gadgetbridge.model.RecordedDataTypes
+import nodomain.freeyourgadget.gadgetbridge.util.GB
+import nodomain.freeyourgadget.gadgetbridge.util.kotlin.getDevice
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -189,9 +194,64 @@ object DefaultDeviceCardItems {
             context.getString(R.string.controlcenter_fetch_activity_data)
 
         override fun onClick(device: GBDevice, context: Context) {
-            Snackbar.make(snackBarAnchor(context), R.string.busy_task_fetch_activity_data, Snackbar.LENGTH_SHORT).show()
+            if (device.isBusy) {
+                Snackbar.make(
+                    snackBarAnchor(context),
+                    device.busyTask ?: context.getString(R.string.busy_task_fetch_activity_data),
+                    Snackbar.LENGTH_SHORT
+                ).show()
+                return
+            }
+            showSyncSnackbar(device, context)
             GBApplication.deviceService(device).onFetchRecordedData(RecordedDataTypes.TYPE_SYNC)
         }
+    }
+
+    /**
+     * Bottom banner that stays visible for the whole sync. The service publishes the current phase
+     * as device extra info; a newer value updates the text, and its removal dismisses the banner.
+     */
+    private fun showSyncSnackbar(device: GBDevice, context: Context) {
+        val appContext = context.applicationContext
+        val snackbar = Snackbar.make(
+            snackBarAnchor(context),
+            device.getExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT) as? String
+                ?: context.getString(R.string.busy_task_fetch_activity_data),
+            Snackbar.LENGTH_INDEFINITE
+        )
+        var syncStateSeen = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                val updated = intent.getDevice() ?: return
+                if (updated.address != device.address) return
+                when (intent.action) {
+                    GBApplication.ACTION_NEW_DATA -> snackbar.dismiss()
+                    GBDevice.ACTION_DEVICE_CHANGED -> {
+                        val text = updated.getExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT) as? String
+                        if (text != null) {
+                            syncStateSeen = true
+                            snackbar.setText(text)
+                        } else if (syncStateSeen && !updated.isBusy) {
+                            snackbar.dismiss()
+                        }
+                    }
+                }
+            }
+        }
+        LocalBroadcastManager.getInstance(appContext).registerReceiver(
+            receiver,
+            IntentFilter().apply {
+                addAction(GBApplication.ACTION_NEW_DATA)
+                addAction(GBDevice.ACTION_DEVICE_CHANGED)
+            }
+        )
+        snackbar.addCallback(object : Snackbar.Callback() {
+            override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
+                LocalBroadcastManager.getInstance(appContext).unregisterReceiver(receiver)
+                super.onDismissed(transientBottomBar, event)
+            }
+        })
+        snackbar.show()
     }
 
     private fun screenshotAction(): DeviceCardAction = object : DeviceCardAction {

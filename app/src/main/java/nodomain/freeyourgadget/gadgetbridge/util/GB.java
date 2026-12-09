@@ -72,6 +72,13 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.DevicePrefs;
 public class GB {
     public static final String ACTION_ACTIVITY_SYNC = "nodomain.freeyourgadget.gadgetbridge.action.ACTIVITY_SYNC_FINISH";
 
+    /**
+     * Device extra-info key used by device supports to advertise a running sync. The value is a
+     * human-readable phase text; null/absent means no sync is running. The UI renders a progress
+     * indicator and rotates the sync action while it is set.
+     */
+    public static final String DEVICE_EXTRA_SYNC_TEXT = "gb_device_sync_text";
+
     public static final String NOTIFICATION_CHANNEL_ID = "gadgetbridge";
     public static final String NOTIFICATION_CHANNEL_ID_CONNECTION_STATUS = "gadgetbridge connection status";
     public static final String NOTIFICATION_CHANNEL_ID_SCAN_SERVICE = "gadgetbridge_scan_service";

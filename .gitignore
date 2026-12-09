@@ -76,3 +76,6 @@ app/.cxx/
 *.patch
 
 __pycache__/
+
+# Local agent notes (not committed)
+AGENTS.md

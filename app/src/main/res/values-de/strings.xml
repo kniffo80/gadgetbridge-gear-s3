@@ -202,6 +202,9 @@
     <string name="pref_write_logfiles">Protokolldateien schreiben</string>
     <string name="initializing">Initialisieren</string>
     <string name="busy_task_fetch_activity_data">Abrufen der Aktivitätsdaten</string>
+    <string name="busy_task_gear_s3_sync">Gear S3 wird synchronisiert…</string>
+    <string name="busy_task_gear_s3_waiting">Warte auf die Uhr…</string>
+    <string name="busy_task_gear_s3_importing">Health-Daten werden importiert…</string>
     <string name="sleep_activity_date_range">Von %1$s bis %2$s</string>
     <string name="prefs_wearside">Wird links oder rechts getragen\?</string>
     <string name="pref_screen_vibration_profile">Vibrationsprofile</string>

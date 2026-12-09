@@ -1,11 +1,13 @@
 package nodomain.freeyourgadget.gadgetbridge.adapter
 
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
@@ -21,7 +23,9 @@ import nodomain.freeyourgadget.gadgetbridge.devices.cards.DeviceCardItem
 import nodomain.freeyourgadget.gadgetbridge.devices.cards.HeartRateCardItem
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice
 import nodomain.freeyourgadget.gadgetbridge.model.BatteryState
+import nodomain.freeyourgadget.gadgetbridge.util.GB
 import java.util.Locale
+import java.util.WeakHashMap
 
 /**
  * Renders a list of [DeviceCardItem]s in the icon row of a device card.
@@ -72,6 +76,9 @@ object DeviceCardItemBinder {
             is ColorCardItem -> bindColor(view, icon, label, item, device, context)
             is HeartRateCardItem -> bindHeartRate(view, icon, label, item, device, context, hrSampleText)
         }
+        if (!(item is ActionCardItem && item.busyIndicator)) {
+            stopBusyRotation(icon)
+        }
     }
 
     private fun setDescription(view: View, description: String) {
@@ -107,10 +114,35 @@ object DeviceCardItemBinder {
         icon.setImageResource(action.getIcon(device))
         setDescription(view, action.getDescription(device, context))
         setLabel(label, action.getLabel(device, context))
-        if (item.busyIndicator && device.isBusy) {
+        val syncing = item.busyIndicator &&
+            (device.isBusy || device.getExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT) != null)
+        if (syncing) {
             busy.visibility = View.VISIBLE
+            startBusyRotation(icon)
+        } else {
+            stopBusyRotation(icon)
         }
         setOnClick(view) { action.onClick(device, context) }
+    }
+
+    private val busyRotators = WeakHashMap<View, ObjectAnimator>()
+
+    /** Rotates the action icon while a sync is running, as a visible "busy" hint. */
+    private fun startBusyRotation(icon: ImageView) {
+        val running = busyRotators[icon]
+        if (running != null && running.isStarted) return
+        val animator = ObjectAnimator.ofFloat(icon, View.ROTATION, 0f, 360f).apply {
+            duration = 1_200L
+            repeatCount = ObjectAnimator.INFINITE
+            interpolator = LinearInterpolator()
+        }
+        busyRotators[icon] = animator
+        animator.start()
+    }
+
+    private fun stopBusyRotation(icon: ImageView) {
+        busyRotators.remove(icon)?.cancel()
+        icon.rotation = 0f
     }
 
     private fun bindBattery(
