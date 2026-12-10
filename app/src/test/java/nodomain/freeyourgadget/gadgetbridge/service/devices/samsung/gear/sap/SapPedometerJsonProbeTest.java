@@ -290,30 +290,37 @@ public class SapPedometerJsonProbeTest {
     }
 
     @Test
-    public void mapsGearMotionSleepStatusToFourStages() throws org.json.JSONException {
+    public void mapsGearMotionSleepStatusToSamsungBands() throws org.json.JSONException {
+        // Samsung Health: >= 95 motionless (deep), >= 65 light, below that restless (REM).
         final JSONArray body = new JSONArray()
                 .put(new JSONObject().put("com.samsung.shealth.sleep", new JSONArray()
                         .put(new JSONObject().put("datauuid", "sleep-1")
-                                .put("start_time", 1_000_000L).put("end_time", 1_400_000L))))
+                                .put("start_time", 1_000_000L).put("end_time", 1_800_000L))))
                 .put(new JSONObject().put("com.samsung.shealth.sleep_data", new JSONArray()
                         .put(new JSONObject().put("datauuid", "sleep-data-1")
                                 .put("sleep_uuid", "sleep-1").put("start_time", 1_000_000L)
                                 .put("sleep_status", "[{\"status\":0,\"start_time\":1000000},"
-                                        + "{\"status\":10,\"start_time\":1100000},"
-                                        + "{\"status\":60,\"start_time\":1200000},"
-                                        + "{\"status\":90,\"start_time\":1300000}]"))));
+                                        + "{\"status\":64.9,\"start_time\":1100000},"
+                                        + "{\"status\":65,\"start_time\":1200000},"
+                                        + "{\"status\":80,\"start_time\":1300000},"
+                                        + "{\"status\":94.9,\"start_time\":1400000},"
+                                        + "{\"status\":95,\"start_time\":1500000},"
+                                        + "{\"status\":100,\"start_time\":1600000}]"))));
         final String outer = new JSONObject().put("message", "REQUEST")
                 .put("body", body.toString()).toString();
 
         final SapPedometerJsonProbe.SleepStageRecords sleep = SapPedometerJsonProbe.parseSleepStageRecords(
                 SapPedometerJsonProbe.parse(outer.getBytes(StandardCharsets.UTF_8)));
 
-        assertEquals(4, sleep.getRecords().size());
-        assertEquals(40001, sleep.getRecords().get(0).getStage());
+        assertEquals(7, sleep.getRecords().size());
+        assertEquals(40004, sleep.getRecords().get(0).getStage());
         assertEquals(40004, sleep.getRecords().get(1).getStage());
-        assertEquals(40003, sleep.getRecords().get(2).getStage());
+        assertEquals(40002, sleep.getRecords().get(2).getStage());
         assertEquals(40002, sleep.getRecords().get(3).getStage());
-        assertEquals(1_400_000L, sleep.getRecords().get(3).getEndTimeMs());
+        assertEquals(40002, sleep.getRecords().get(4).getStage());
+        assertEquals(40003, sleep.getRecords().get(5).getStage());
+        assertEquals(40003, sleep.getRecords().get(6).getStage());
+        assertEquals(1_800_000L, sleep.getRecords().get(6).getEndTimeMs());
     }
 
     @Test

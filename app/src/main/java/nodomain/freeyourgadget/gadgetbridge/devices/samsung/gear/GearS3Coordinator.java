@@ -89,6 +89,12 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
     }
 
     @Override
+    public boolean supportsRemSleep(@NonNull final GBDevice device) {
+        // The watch's "restless" band is stored as REM; without this the charts hide it.
+        return true;
+    }
+
+    @Override
     public boolean supportsHeartRateMeasurement(@NonNull final GBDevice device) {
         return true;
     }

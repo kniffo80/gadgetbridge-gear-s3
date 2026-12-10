@@ -390,7 +390,8 @@ public final class SapPedometerJsonProbe {
             final Long start = status == null ? null : exactLongValue(status.opt("start_time"));
             final Object code = status == null ? null : status.opt("status");
             if (start == null || start <= 0 || !(code instanceof Number)) continue;
-            final int valueCode = (int) Math.rint(((Number) code).doubleValue());
+            // Floor, not round: Samsung compares the raw value against its band limits.
+            final int valueCode = (int) Math.floor(((Number) code).doubleValue());
             // Some firmware sends explicit stage codes (0-3); the Gear S3 normally sends
             // the motion-based 0-100 sleep-depth timeline instead.
             if (valueCode < 0 || valueCode > 100) return 0;
@@ -413,17 +414,16 @@ public final class SapPedometerJsonProbe {
     }
 
     /**
-     * Maps the Gear S3's motion-based 0-100 sleep status to Gadgetbridge's stage codes.
-     * The watch's own widget reports three bands, calibrated against a recorded night:
-     * 0-50 = restless ("unruhig", displayed as REM), 51-80 = motionless
-     * ("unbeweglich", displayed as deep sleep) and 81-100 = light ("leicht").
-     * A status of exactly 0 is the wake/restless boundary and is shown as awake.
+     * Maps the Gear S3's motion-based 0-100 sleep status to Gadgetbridge's stage codes, using
+     * Samsung Health's own bands (SleepChartDataManager / SleepDataRepository): 95-100 =
+     * motionless ("unbeweglich", displayed as deep sleep), 65-94 = light ("leicht") and
+     * 0-64 = restless ("unruhig", displayed as REM). Samsung counts 0 as restless sleep, not
+     * as awake, so the total matches the watch.
      */
     private static int motionStatusToStage(final int value) {
-        if (value <= 0) return 40001;
-        if (value <= 50) return 40004;
-        if (value <= 80) return 40003;
-        return 40002;
+        if (value >= 95) return 40003;
+        if (value >= 65) return 40002;
+        return 40004;
     }
 
     private static boolean isTrueFlag(final Object value) {
