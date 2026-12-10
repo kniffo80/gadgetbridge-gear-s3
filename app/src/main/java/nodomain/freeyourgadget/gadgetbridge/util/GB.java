@@ -229,14 +229,19 @@ public class GB {
         } else if(devices.size() == 1) {
             GBDevice device = devices.get(0);
             String deviceName = device.getAliasOrName();
-            String text = device.getStateString(context);
+            final Object syncText = device.getExtraInfo(DEVICE_EXTRA_SYNC_TEXT);
+            final boolean syncing = syncText instanceof String;
+            String text = syncing ? (String) syncText : device.getStateString(context);
 
-            text += buildDeviceBatteryString(context, device);
+            if (!syncing) {
+                text += buildDeviceBatteryString(context, device);
+            }
 
             boolean connected = device.isInitialized();
             builder.setContentTitle(deviceName)
                     .setTicker(deviceName + " - " + text)
                     .setContentText(text)
+                    .setProgress(0, 0, syncing)
                     .setSmallIcon(connected ? device.getNotificationIconConnected() : device.getNotificationIconDisconnected())
                     .setContentIntent(getContentIntent(context))
                     .setShowWhen(false)
@@ -291,8 +296,11 @@ public class GB {
                 anyDeviceSupportsActivityDataFetching |= device.getDeviceCoordinator().supportsDataFetching(device);
 
                 String deviceName = device.getAliasOrName();
-                String text = device.getStateString(context);
-                text += buildDeviceBatteryString(context, device);
+                final Object syncText = device.getExtraInfo(DEVICE_EXTRA_SYNC_TEXT);
+                String text = syncText instanceof String ? (String) syncText : device.getStateString(context);
+                if (!(syncText instanceof String)) {
+                    text += buildDeviceBatteryString(context, device);
+                }
                 contentText.append(deviceName).append(" (").append(text).append(")<br>");
             }
 
@@ -330,6 +338,7 @@ public class GB {
         }
 
         builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+        builder.setOnlyAlertOnce(true);
 
         if (GBApplication.minimizeNotification()) {
             builder.setPriority(Notification.PRIORITY_MIN);
