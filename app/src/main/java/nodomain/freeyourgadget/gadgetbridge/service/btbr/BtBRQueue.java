@@ -362,6 +362,12 @@ public final class BtBRQueue {
     }
 
     public void disconnect() {
+        releaseConnection();
+        if (!mIsAux)
+            setDeviceConnectionState(GBDevice.State.NOT_CONNECTED);
+    }
+
+    private void releaseConnection() {
         if (mWriteHandlerThread.isAlive()) {
             mWriteHandlerThread.quit();
             LOG.debug("finished thread {}", mWriteHandlerThread.getName());
@@ -376,8 +382,12 @@ public final class BtBRQueue {
         }
 
         mBtSocket = null;
-        if (!mIsAux)
-            setDeviceConnectionState(GBDevice.State.NOT_CONNECTED);
+    }
+
+    /// The RFCOMM channel this queue connects to, or
+    /// {@link AbstractBTBRDeviceSupport#RFCOMM_CHANNEL_UNSPECIFIED} when it resolves it via SDP.
+    int getRfcommChannel() {
+        return mRfcommChannel;
     }
 
     /**
@@ -436,12 +446,26 @@ public final class BtBRQueue {
     }
 
     public void dispose() {
+        dispose(true);
+    }
+
+    /// Disposes the queue without reporting the device as disconnected. Used when the support
+    /// replaces its primary queue between two reconnect attempts.
+    void disposeForReplacement() {
+        dispose(false);
+    }
+
+    private void dispose(final boolean reportDisconnected) {
         if (mDisposed.getAndSet(true)) {
             LOG.warn("dispose() was called repeatedly");
             return;
         }
 
-        disconnect();
+        if (reportDisconnected) {
+            disconnect();
+        } else {
+            releaseConnection();
+        }
 
         if (readThread != null && readThread.isAlive()) {
             readThread.interrupt();

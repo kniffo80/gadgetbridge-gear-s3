@@ -155,6 +155,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     private static final Map<String, WeakReference<GearS3DeviceSupport>> CALENDAR_DEBUG_SUPPORTS =
             new ConcurrentHashMap<>();
     private final SapRecordCodec records = new SapRecordCodec();
+    private final GearS3SapChannel sapChannel = new GearS3SapChannel();
     private final GearSessionSecrets secrets = new GearSessionSecrets();
     private WsmV2Client wsm;
     private byte[] serverPoint;
@@ -439,13 +440,27 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     /**
-     * The Gear exposes SAP on RFCOMM channel 1. Pinning the channel avoids an SDP query,
-     * which this watch's stack frequently fails for a few seconds after a reconnect and
-     * was the reason manual-refresh reconnects stalled.
+     * SAP is normally on RFCOMM channel 1, and pinning it avoids an SDP query that this
+     * watch's stack often fails for a few seconds after a reconnect. When the watch has
+     * debugging enabled, sdbd can take channel 1; then {@link GearS3SapChannel} falls back to SDP.
      */
     @Override
     protected int getRfcommChannel() {
-        return 1;
+        return sapChannel.channel();
+    }
+
+    @Override
+    public boolean connect() {
+        synchronized (ConnectionMonitor) {
+            // Only a real attempt counts; the queue ignores connect() while connecting/connected.
+            if (!getDevice().getState().equalsOrHigherThan(GBDevice.State.CONNECTING)
+                    && sapChannel.beforeConnect()) {
+                LOG.info("Gear S3 previous link did not reach SAP; connecting {} next",
+                        sapChannel.channel() == GearS3SapChannel.PINNED_CHANNEL
+                                ? "on RFCOMM channel " + GearS3SapChannel.PINNED_CHANNEL : "via SDP");
+            }
+            return super.connect();
+        }
     }
 
     @Override
@@ -588,7 +603,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 SapNotificationServiceRegistration.QOS_DATA_RATE, SapNotificationServiceRegistration.QOS_CLASS,
                 SapNotificationServiceRegistration.PAYLOAD_TYPE);
         pdStateMachine = new GearS3PdStateMachine();
-        LOG.debug("Gear S3 RFCOMM connected via SAP SDP UUID; waiting for PD request");
+        sapChannel.onSocketConnected();
+        LOG.debug("Gear S3 RFCOMM connected {}; waiting for PD request",
+                sapChannel.channel() == GearS3SapChannel.PINNED_CHANNEL
+                        ? "on channel " + GearS3SapChannel.PINNED_CHANNEL : "via SAP SDP UUID");
         return builder.setDeviceState(GBDevice.State.INITIALIZING);
     }
 
@@ -644,6 +662,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final int type = record.getType() & 0xff;
         final byte[] payload = record.getPayload();
         LOG.debug("Gear S3 received SAP record type=0x{} length={}", Integer.toHexString(type), payload.length);
+        sapChannel.onSapRecord();
         switch (type) {
             case 0x13:
                 final SapReconnectCodec.Probe reconnectProbe = SapReconnectCodec.parseProbe(payload);

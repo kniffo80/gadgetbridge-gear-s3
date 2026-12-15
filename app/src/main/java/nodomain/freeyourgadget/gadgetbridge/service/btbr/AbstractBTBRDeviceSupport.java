@@ -94,6 +94,15 @@ public abstract class AbstractBTBRDeviceSupport extends AbstractBluetoothDeviceS
                 throw new NullPointerException("No supported service UUID specified");
             }
 
+            // A queue keeps the channel it was created with. If the subclass now asks for another
+            // one (e.g. it falls back from a pinned channel to SDP), replace the idle queue.
+            if (mQueue != null && mQueue.getRfcommChannel() != getRfcommChannel()
+                    && !getDevice().getState().equalsOrHigherThan(GBDevice.State.CONNECTING)) {
+                logger.info("Primary RFCOMM channel changed from {} to {}; replacing the queue",
+                        mQueue.getRfcommChannel(), getRfcommChannel());
+                mQueue.disposeForReplacement();
+                mQueue = null;
+            }
             if (mQueue == null) {
                 mQueue = new BtBRQueue(
                         getBluetoothAdapter(),
