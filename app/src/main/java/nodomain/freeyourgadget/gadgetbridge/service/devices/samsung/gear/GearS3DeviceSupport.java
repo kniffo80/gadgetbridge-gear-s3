@@ -287,8 +287,14 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     private int healthFetchSessionAttempts;
     /** Text currently published to the UI while a sync is running (null = none). */
     private String healthSyncUiText;
+    private final Runnable healthSyncUiSafetyRunnable = () -> {
+        LOG.warn("Gear S3 sync UI safety timeout; clearing stale sync hint");
+        clearHealthSyncUi();
+    };
     private static final int HEALTH_FETCH_MAX_SESSION_ATTEMPTS = 3;
     private static final long HEALTH_FETCH_TIMEOUT_MILLIS = 90_000L;
+    /** Hard cap so a stuck phase can never leave the sync UI spinning forever. */
+    private static final long SYNC_UI_SAFETY_TIMEOUT_MILLIS = 2 * 60_000L;
     private static final long COMMON_SYNC_EXPECTING_TIMEOUT_MILLIS = 90_000L;
     private static final long COMMON_SYNC_IDLE_TIMEOUT_MILLIS = 5_000L;
     /** The watch assembles each further chunk only after our ACK; give it time to do so. */
@@ -349,9 +355,11 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                 LOG.info("Gear S3 CommonSync idle timeout; assuming transfer complete");
                 if (!commonSyncState.complete()) return;
                 final boolean fetchCompleted = completeHealthFetch();
+                // Always drop the "importing" hint: a completed transfer with only duplicate or
+                // empty tables would otherwise leave the spinner and notification stuck.
+                clearHealthSyncUi();
                 if (commonSyncActivityDataPersisted || fetchCompleted) {
                     LOG.info("Gear S3 CommonSync activity data complete; notifying activity UI");
-                    clearHealthSyncUi();
                     GB.signalActivityDataFinish(getDevice());
                 }
                 commonSyncActivityDataPersisted = false;
@@ -3207,9 +3215,9 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                         healthFetchHandler.removeCallbacks(commonSyncExpectationTimeoutRunnable);
                         LOG.info("Gear S3 CommonSync state: ACTIVE -> IDLE");
                         final boolean fetchCompleted = completeHealthFetch();
+                        clearHealthSyncUi();
                         if (commonSyncActivityDataPersisted || fetchCompleted) {
                             LOG.info("Gear S3 CommonSync activity data complete; notifying activity UI");
-                            clearHealthSyncUi();
                             GB.signalActivityDataFinish(getDevice());
                         }
                         commonSyncActivityDataPersisted = false;
@@ -3220,7 +3228,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                         healthFetchHandler.removeCallbacks(healthSessionReopenRunnable);
                         healthFetchHostRequestPending = false;
                         LOG.info("Gear S3 CommonSync: watch sent no SYNC_DATA before REQUEST_DATA; nothing new");
-                        if (completeHealthFetch()) GB.signalActivityDataFinish(getDevice());
+                        if (completeHealthFetch()) {
+                            clearHealthSyncUi();
+                            GB.signalActivityDataFinish(getDevice());
+                        }
                     }
                 } else if ("SYNC_DATA".equals(commonSync.getAction())) {
                     healthFetchHandler.removeCallbacks(commonSyncIdleTimeoutRunnable);
@@ -4267,9 +4278,12 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final String text = context.getString(textRes);
         healthFetchHandler.post(() -> {
             if (getDevice() == null || text.equals(healthSyncUiText)) return;
+            LOG.debug("Gear S3 sync UI: {}", text);
             healthSyncUiText = text;
             getDevice().setExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT, text);
             getDevice().sendDeviceUpdateIntent(context);
+            healthFetchHandler.removeCallbacks(healthSyncUiSafetyRunnable);
+            healthFetchHandler.postDelayed(healthSyncUiSafetyRunnable, SYNC_UI_SAFETY_TIMEOUT_MILLIS);
         });
     }
 
@@ -4277,8 +4291,10 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final Context context = getContext();
         if (context == null) return;
         healthFetchHandler.post(() -> {
+            healthFetchHandler.removeCallbacks(healthSyncUiSafetyRunnable);
             if (getDevice() == null) return;
             if (healthSyncUiText == null && getDevice().getExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT) == null) return;
+            LOG.debug("Gear S3 sync UI cleared (was {})", healthSyncUiText);
             healthSyncUiText = null;
             getDevice().setExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT, null);
             getDevice().sendDeviceUpdateIntent(context);
