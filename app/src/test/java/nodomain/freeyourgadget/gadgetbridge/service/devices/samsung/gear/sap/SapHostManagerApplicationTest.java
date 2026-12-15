@@ -67,9 +67,32 @@ public class SapHostManagerApplicationTest {
     }
 
     @Test
+    public void returnsPartsOfAMultipartMessageUnparsed() throws Exception {
+        // Shape captured after a watch reboot: transformed frame, marker 05 00, and the first
+        // 61437 bytes of a mgr_watchface_icon_update_req JSON that continues in later parts.
+        final SapHostManagerApplication application = new SapHostManagerApplication();
+        final String truncated = "{\"msgId\":\"mgr_watchface_icon_update_req\",\"icons\":[{\"icon\":\"iVBORw0KGgo";
+
+        final SapHostManagerApplication.DecodedMessage part =
+                application.decode(transformed(new byte[]{5, 0}, truncated));
+
+        assertTrue(part.isMultipartPart());
+        assertEquals(0x0500, part.getMultipartMarker());
+        assertEquals(truncated.length(), part.getMultipartBytes());
+        assertNull(part.getMessageId());
+        assertEquals(SapHostManagerApplication.State.HOST_MANAGER_CONNECTED, application.getState());
+
+        final SapHostManagerApplication.DecodedMessage clear = application.decode(new byte[]{0, 1, 0, '{', '}'});
+        assertTrue(clear.isMultipartPart());
+        assertEquals(0x0100, clear.getMultipartMarker());
+
+        assertFalse(application.decode(SapHostManagerApplication.encodeClear("{\"msgId\":\"x\"}")).isMultipartPart());
+    }
+
+    @Test
     public void rejectsMalformedFramesAndOversizedInflation() throws Exception {
         final SapHostManagerApplication application = new SapHostManagerApplication();
-        assertThrows(IllegalArgumentException.class, () -> application.decode(new byte[]{0, 1, 0, '{', '}'}));
+        assertThrows(IllegalArgumentException.class, () -> application.decode(new byte[]{0, 1}));
         assertThrows(IllegalArgumentException.class, () -> application.decode(new byte[]{0, 0, 0, '{'}));
         assertThrows(IllegalArgumentException.class, () -> application.decode(new byte[]{0, 0, 0, (byte) 0xc3}));
         assertThrows(IllegalArgumentException.class, () -> application.decode(new byte[]{0x10, 1, 2, 3}));
@@ -287,9 +310,13 @@ public class SapHostManagerApplicationTest {
     }
 
     private static byte[] transformed(final String json) throws Exception {
+        return transformed(new byte[]{0, 0}, json);
+    }
+
+    private static byte[] transformed(final byte[] marker, final String json) throws Exception {
         final ByteArrayOutputStream compressed = new ByteArrayOutputStream();
         try (DeflaterOutputStream deflater = new DeflaterOutputStream(compressed)) {
-            deflater.write(new byte[]{0, 0});
+            deflater.write(marker);
             deflater.write(json.getBytes(StandardCharsets.UTF_8));
         }
         final byte[] result = new byte[compressed.size() + 1];

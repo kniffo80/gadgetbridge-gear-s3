@@ -118,13 +118,19 @@ public final class BtBRQueue {
 
                 // An aux socket dropping must not tear down the primary device connection.
                 if (!mIsAux) {
+                    final GBDevice.State finalState;
                     if (mDisposed.get() || !GBApplication.getPrefs().getAutoReconnect(mGbDevice)) {
                         LOG.debug("Exited read thread loop, disconnecting");
-                        mGbDevice.setUpdateState(GBDevice.State.NOT_CONNECTED, mContext);
+                        finalState = GBDevice.State.NOT_CONNECTED;
                     } else {
                         LOG.debug("Exited read thread loop, will wait for reconnect");
-                        mGbDevice.setUpdateState(GBDevice.State.WAITING_FOR_RECONNECT, mContext);
+                        finalState = GBDevice.State.WAITING_FOR_RECONNECT;
                     }
+                    // If the remote closes right after connecting, initializeDevice() may still
+                    // have "set INITIALIZING" queued. Run the final state after it; otherwise the
+                    // device stays INITIALIZING and no reconnect is ever scheduled.
+                    runAfterQueuedTransactions(mWriteHandler::post,
+                            () -> mGbDevice.setUpdateState(finalState, mContext));
                 } else {
                     LOG.debug("Exited aux read thread loop for channel {}", mRfcommChannel);
                 }
@@ -293,6 +299,17 @@ public final class BtBRQueue {
     static void initializeBeforeRead(final Runnable initialization, final Runnable startRead) {
         initialization.run();
         startRead.run();
+    }
+
+    interface Poster {
+        /** @return false if the target thread no longer runs tasks */
+        boolean post(Runnable task);
+    }
+
+    /// Runs the task on the write thread after the transactions already queued there, or right
+    /// here if the write thread has stopped.
+    static void runAfterQueuedTransactions(final Poster writeThread, final Runnable task) {
+        if (!writeThread.post(task)) task.run();
     }
 
     /**

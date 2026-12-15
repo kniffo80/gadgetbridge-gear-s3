@@ -117,17 +117,32 @@ public final class SapHostManagerApplication {
         if (body == null || body.length == 0 || body.length > MAX_WIRE_BYTES) {
             throw new IllegalArgumentException("Invalid Host Manager application body length");
         }
-        final byte[] jsonBytes;
+        final byte[] logical;
+        final int markerOffset;
         if ((body[0] & 0xff) == TRANSFORMED_PREFIX) {
-            final byte[] inflated = inflateBounded(Arrays.copyOfRange(body, 1, body.length));
-            final int offset = SapHostManagerMarker.requireSingleMessage(inflated, 0);
-            jsonBytes = Arrays.copyOfRange(inflated, offset, inflated.length);
+            logical = inflateBounded(Arrays.copyOfRange(body, 1, body.length));
+            markerOffset = 0;
         } else {
-            final int offset = SapHostManagerServiceChannelHeader.requireClearSingleMessage(body);
-            final int jsonOffset = SapHostManagerMarker.requireSingleMessage(body, offset);
-            jsonBytes = Arrays.copyOfRange(body, jsonOffset, body.length);
+            logical = body;
+            markerOffset = SapHostManagerServiceChannelHeader.requireClearSingleMessage(body);
         }
-        return decodeJson(jsonBytes);
+        return decodeLogical(logical, markerOffset);
+    }
+
+    /**
+     * Decodes marker plus JSON. A message too large for one record arrives in parts whose marker
+     * is not {@code 00 00}; the watch sends {@code mgr_watchface_icon_update_req} this way after
+     * a reboot. Observed first marker bytes: {@code (part number << 2) | 0b01} while more parts
+     * follow and {@code | 0b11} for the last part, numbered from 1 (05, 09, 0d ... 0b, 0f, 13).
+     * Gadgetbridge does not use those messages, so the parts are returned unparsed.
+     */
+    private DecodedMessage decodeLogical(final byte[] logical, final int markerOffset) {
+        if (SapHostManagerMarker.isMultipart(logical, markerOffset)) {
+            return DecodedMessage.multipartPart(SapHostManagerMarker.read(logical, markerOffset),
+                    logical.length - markerOffset - SapHostManagerMarker.SIZE);
+        }
+        final int jsonOffset = SapHostManagerMarker.requireSingleMessage(logical, markerOffset);
+        return decodeJson(Arrays.copyOfRange(logical, jsonOffset, logical.length));
     }
 
     /** Decode a bounded AppCipher payload after the typed SDK header. */
@@ -143,8 +158,7 @@ public final class SapHostManagerApplication {
         try {
             final byte[] logical = SapHostManagerServiceChannelHeader.isCompressedSecure(body[0] & 0xff)
                     ? inflateBounded(decrypted) : decrypted;
-            final int jsonOffset = SapHostManagerMarker.requireSingleMessage(logical, 0);
-            return decodeJson(Arrays.copyOfRange(logical, jsonOffset, logical.length));
+            return decodeLogical(logical, 0);
         } finally {
             Arrays.fill(decrypted, (byte) 0);
         }
@@ -500,14 +514,32 @@ public final class SapHostManagerApplication {
         private final WatchInfoResponse watchInfo;
         private final WearableStatusResponse wearableStatus;
         private final HostStatusRequest hostStatus;
+        private final int multipartMarker;
+        private final int multipartBytes;
         private DecodedMessage(final String messageId, final JSONObject json, final WatchInfoResponse watchInfo,
                                final WearableStatusResponse wearableStatus, final HostStatusRequest hostStatus) {
+            this(messageId, json, watchInfo, wearableStatus, hostStatus, -1, 0);
+        }
+        private DecodedMessage(final String messageId, final JSONObject json, final WatchInfoResponse watchInfo,
+                               final WearableStatusResponse wearableStatus, final HostStatusRequest hostStatus,
+                               final int multipartMarker, final int multipartBytes) {
             this.messageId = messageId;
             this.json = json;
             this.watchInfo = watchInfo;
             this.wearableStatus = wearableStatus;
             this.hostStatus = hostStatus;
+            this.multipartMarker = multipartMarker;
+            this.multipartBytes = multipartBytes;
         }
+        private static DecodedMessage multipartPart(final int marker, final int bytes) {
+            return new DecodedMessage(null, null, null, null, null, marker, bytes);
+        }
+        /** True for one part of a multi-part message; it carries no message id or JSON. */
+        public boolean isMultipartPart() { return multipartMarker >= 0; }
+        /** The part's two marker bytes as a big-endian number, e.g. {@code 0x0500}. */
+        public int getMultipartMarker() { return multipartMarker; }
+        /** Payload bytes after the marker. */
+        public int getMultipartBytes() { return multipartBytes; }
         public String getMessageId() { return messageId; }
         public JSONObject getJson() { return json; }
         public WatchInfoResponse getWatchInfo() { return watchInfo; }

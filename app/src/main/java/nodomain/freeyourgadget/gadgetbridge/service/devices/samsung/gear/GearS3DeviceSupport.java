@@ -3544,6 +3544,13 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final boolean secure = body.length > 0 && SapHostManagerServiceChannelHeader.isSecure(body[0] & 0xff);
         final SapHostManagerApplication.DecodedMessage message = secure
                 ? hostManagerApplication.decodeSecure(body, hostManagerAppCipher) : hostManagerApplication.decode(body);
+        if (message.isMultipartPart()) {
+            // E.g. mgr_watchface_icon_update_req after a watch reboot: too large for one record.
+            // Gadgetbridge does not use it; failing here used to tear down the whole link.
+            LOG.debug("Gear S3 Host Manager ignored part of a multi-part message: marker=0x{} bytes={}",
+                    String.format(Locale.ROOT, "%04x", message.getMultipartMarker()), message.getMultipartBytes());
+            return;
+        }
         if (secure) LOG.debug("Gear S3 Host Manager RX secure msgId={} rxExpected={}",
                 message.getMessageId(), hostManagerAppCipher.getRxExpected());
         if (SapHostManagerApplication.WATCH_INFO_RESPONSE.equals(message.getMessageId())) {

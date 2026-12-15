@@ -24,4 +24,27 @@ public class BtBRQueueInitializationTest {
         });
         assertEquals(Arrays.asList("initialize", "read"), order);
     }
+
+    @Test
+    public void finalStateRunsAfterTransactionsAlreadyQueued() {
+        // The remote closed the socket while initializeDevice() still had "set INITIALIZING"
+        // queued; the read thread's final state must come after it.
+        final List<Runnable> writeThread = new ArrayList<>();
+        final List<String> states = new ArrayList<>();
+        writeThread.add(() -> states.add("INITIALIZING"));
+
+        BtBRQueue.runAfterQueuedTransactions(writeThread::add, () -> states.add("WAITING_FOR_RECONNECT"));
+        for (final Runnable task : writeThread) task.run();
+
+        assertEquals(Arrays.asList("INITIALIZING", "WAITING_FOR_RECONNECT"), states);
+    }
+
+    @Test
+    public void finalStateRunsDirectlyWhenTheWriteThreadHasStopped() {
+        final List<String> states = new ArrayList<>();
+
+        BtBRQueue.runAfterQueuedTransactions(task -> false, () -> states.add("NOT_CONNECTED"));
+
+        assertEquals(Arrays.asList("NOT_CONNECTED"), states);
+    }
 }
