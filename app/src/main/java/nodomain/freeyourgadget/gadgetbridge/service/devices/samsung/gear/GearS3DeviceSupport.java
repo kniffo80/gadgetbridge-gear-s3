@@ -3807,8 +3807,8 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final GearNotificationActions wearableActions = GearNotificationActions.update(windowId, packageName,
                 spec.getAttachedActions(), previous == null ? null : previous.wearableActions,
                 () -> nextWearableActionId++);
-        final String panelActions = notificationPanelActionsJson(spec);
-        final String wearableExtender = notificationWearableExtenderJson(wearableActions);
+        final String panelActions = GearS3EmojiFallback.sanitizeJson(notificationPanelActionsJson(spec));
+        final String wearableExtender = GearS3EmojiFallback.sanitizeJson(notificationWearableExtenderJson(wearableActions));
         boolean popup = true;
         int oldSequence = previous == null ? -1 : previous.sequence;
         if (spec.getSamsungMessagingSnapshot() != null) {
@@ -3876,14 +3876,14 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
                                                                             final String panelActions, final String wearableExtender,
                                                                             final byte[] bigPicture, final boolean popup) {
         final String packageName = nonEmpty(spec.getSourceAppId(), "nodomain.freeyourgadget.gadgetbridge");
-        final String title = firstNonEmpty(spec.getTitle(), spec.getSubject(), spec.getSourceName());
-        final String body = firstNonEmpty(spec.getBody(), spec.getSubject(), "");
+        final String title = GearS3EmojiFallback.apply(firstNonEmpty(spec.getTitle(), spec.getSubject(), spec.getSourceName()));
+        final String body = GearS3EmojiFallback.apply(firstNonEmpty(spec.getBody(), spec.getSubject(), ""));
         final byte[] largeIcon = images.largeIcon;
         final String iconUri = largeIcon == null ? null : notificationImageUri(largeIcon);
         return SapNotificationServiceCodec.createRich(sequence, appId, popup, NOTIFICATION_ATTRIBUTE_PROFILE, packageName,
                 nonEmpty(spec.getSourceName(), packageName), title, body, spec.getWhen(), spec.getId(), windowId,
                 spec.getCategory(), spec.getFlags(), images.applicationThumbnail, largeIcon, iconUri,
-                panelActions, wearableExtender, spec.getMessagingStyleJson(), bigPicture);
+                panelActions, wearableExtender, GearS3EmojiFallback.sanitizeJson(spec.getMessagingStyleJson()), bigPicture);
     }
 
     /**

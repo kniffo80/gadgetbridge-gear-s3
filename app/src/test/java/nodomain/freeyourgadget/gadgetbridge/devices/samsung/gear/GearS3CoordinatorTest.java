@@ -24,4 +24,12 @@ public class GearS3CoordinatorTest {
         assertFalse(coordinator.suggestUnbindBeforePair());
         assertTrue(coordinator.supportsDataFetching(org.mockito.Mockito.mock(GBDevice.class)));
     }
+
+    @Test
+    public void supportsUnicodeEmojiSoOnlyUnknownOnesAreReplaced() {
+        // The watch font supports emoji up to ~Unicode 12. Gadgetbridge's generic text
+        // transliteration would otherwise turn every emoji into ASCII (e.g. :-D, :+1:) before
+        // GearS3DeviceSupport can replace just the unsupported newer ones.
+        assertTrue(coordinator.supportsUnicodeEmojis(org.mockito.Mockito.mock(GBDevice.class)));
+    }
 }

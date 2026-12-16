@@ -50,6 +50,14 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
     }
 
     @Override
+    public boolean supportsUnicodeEmojis(@NonNull final GBDevice device) {
+        // The watch renders Unicode emoji via BreezeColorEmoji.ttf (~Unicode 12). Returning false
+        // would make Gadgetbridge transliterate *all* emoji to ASCII before GearS3DeviceSupport can
+        // apply its per-codepoint fallback for the few newer ones the watch font lacks.
+        return true;
+    }
+
+    @Override
     public int getBondingStyle() {
         // The SAP RFCOMM socket is secure, so the first connection makes Android establish the
         // required BR/EDR bond (and the watch shows its passkey prompt). Connect-first pairing
