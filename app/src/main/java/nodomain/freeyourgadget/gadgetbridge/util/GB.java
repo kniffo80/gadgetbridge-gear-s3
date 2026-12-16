@@ -238,14 +238,18 @@ public class GB {
             }
 
             boolean connected = device.isInitialized();
-            builder.setContentTitle(deviceName)
+            builder.setContentTitle(syncing ? text : deviceName)
                     .setTicker(deviceName + " - " + text)
-                    .setContentText(text)
+                    .setContentText(syncing ? deviceName : text)
                     .setProgress(0, 0, syncing)
                     .setSmallIcon(connected ? device.getNotificationIconConnected() : device.getNotificationIconDisconnected())
                     .setContentIntent(getContentIntent(context))
                     .setShowWhen(false)
                     .setOngoing(true);
+            if (syncing) {
+                // Keep the status readable in compact and lock-screen views too.
+                builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text).setBigContentTitle(deviceName));
+            }
 
             if (!GBApplication.isRunningTwelveOrLater()) {
                 builder.setColor(ContextCompat.getColor(context, R.color.accent));
