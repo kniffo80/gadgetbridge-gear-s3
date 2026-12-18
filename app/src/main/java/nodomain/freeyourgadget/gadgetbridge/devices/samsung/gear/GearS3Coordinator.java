@@ -5,19 +5,12 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.StringRes;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.regex.Pattern;
-
-import de.greenrobot.dao.AbstractDao;
-import de.greenrobot.dao.Property;
 
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLClassicDeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.SampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
-import nodomain.freeyourgadget.gadgetbridge.entities.GearS3ActivitySampleDao;
-import nodomain.freeyourgadget.gadgetbridge.entities.GearS3HeartRateSampleDao;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivitySample;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityTrackProvider;
@@ -34,8 +27,8 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
 
     @NonNull
     @Override
-    public Class<? extends DeviceSupport> getDeviceSupportClass(final GBDevice device) {
-        return GearS3DeviceSupport.class;
+    public DeviceSupport createDeviceSupport(@NonNull final GBDevice device) {
+        return new GearS3DeviceSupport();
     }
 
     @Override
@@ -127,14 +120,6 @@ public class GearS3Coordinator extends AbstractBLClassicDeviceCoordinator {
     @Override
     public int[] getSupportedDeviceSpecificSettings(final GBDevice device) {
         return new int[]{R.xml.devicesettings_sync_calendar, R.xml.devicesettings_gear_s3_contacts};
-    }
-
-    @Override
-    public Map<AbstractDao<?, ?>, Property> getAllDeviceDao(@NonNull final DaoSession session) {
-        final Map<AbstractDao<?, ?>, Property> daos = new LinkedHashMap<>();
-        daos.put(session.getGearS3ActivitySampleDao(), GearS3ActivitySampleDao.Properties.DeviceId);
-        daos.put(session.getGearS3HeartRateSampleDao(), GearS3HeartRateSampleDao.Properties.DeviceId);
-        return daos;
     }
 
     @Override

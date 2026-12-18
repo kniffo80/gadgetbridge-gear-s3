@@ -31,6 +31,7 @@ import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 
 import androidx.core.content.ContextCompat;
@@ -93,6 +94,15 @@ public class FindPhoneActivity extends AbstractGBActivity {
         LOG.info("Find Phone Activity onCreate: owned={}",
                 getIntent().hasExtra(FindPhoneSession.EXTRA_TOKEN));
         super.onCreate(savedInstanceState);
+        // Show the alert over the lock screen and turn the screen on, like an alarm clock: the phone is
+        // usually locked when it gets lost. The activity only has a "found" button, nothing private.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
         setContentView(R.layout.activity_find_phone);
 
         IntentFilter filter = new IntentFilter();

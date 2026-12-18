@@ -41,10 +41,11 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Runs the real encrypted request handler in both debug and release unit-test variants. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearS3HealthCapabilityTest {
     // Synthetic session key and ID; no watch data or Bluetooth connection.

@@ -34,10 +34,11 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.robolectric.Shadows.shadowOf;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Actual CREATE/UPDATE, type10 dispatch, Android executor event and type13 SAP wire. No Bluetooth. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearNotificationStaleSequenceTest {
     private GearS3DeviceSupport support;

@@ -5,13 +5,25 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.MockCoordinatorDependencies;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 
 public class GearS3CoordinatorTest {
-    private final GearS3Coordinator coordinator = new GearS3Coordinator();
+    @Rule
+    public final MockCoordinatorDependencies coordinatorDependencies = new MockCoordinatorDependencies();
+
+    private GearS3Coordinator coordinator;
+
+    @Before
+    public void setUp() {
+        // The coordinator looks up its dependencies on construction, so build it after the rule.
+        coordinator = new GearS3Coordinator();
+    }
 
     @Test
     public void firstConnectionIsAllowedToEstablishTheRequiredBond() {

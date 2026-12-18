@@ -8,6 +8,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 
 import java.util.Arrays;
@@ -17,9 +18,11 @@ import java.util.Map;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Structural persistence only: synthetic fixture data, no watch or semantic ACK. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 public class GearContactsLedgerTest {
     private static final String BASE = "samsung_gear_contacts_acknowledged_snapshot_v1";
     private static final String LEDGER = "samsung_gear_contacts_transport_ledger_v1";

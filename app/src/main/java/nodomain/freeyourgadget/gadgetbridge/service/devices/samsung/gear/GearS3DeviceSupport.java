@@ -22,6 +22,7 @@ import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.provider.CalendarContract;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 
 import org.slf4j.Logger;
@@ -424,6 +425,30 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         final boolean recreated = notificationImageExecutor.isShutdown();
         if (recreated) notificationImageExecutor = newNotificationImageExecutor();
         if (recreated) LOG.debug("Gear S3 notification preparation worker recreated for reconnect");
+    }
+
+    /**
+     * The device, or null before {@link #setContext}. Since the upstream Kotlin port,
+     * {@link #getDevice()} throws instead of returning null there, but cleanup and the sync UI can
+     * run on a support that never got a device (for example in tests).
+     */
+    @Nullable
+    private GBDevice deviceOrNull() {
+        try {
+            return getDevice();
+        } catch (final NullPointerException e) {
+            return null;
+        }
+    }
+
+    /** Like {@link #deviceOrNull()} for {@link #getContext()}. */
+    @Nullable
+    private Context contextOrNull() {
+        try {
+            return getContext();
+        } catch (final NullPointerException e) {
+            return null;
+        }
     }
 
     @Override
@@ -2938,7 +2963,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     private void clearCalendarServiceLocked() {
-        if (BuildConfig.DEBUG && getDevice() != null) {
+        if (BuildConfig.DEBUG && deviceOrNull() != null) {
             final String key = getDevice().getAddress().toUpperCase(Locale.ROOT);
             final WeakReference<GearS3DeviceSupport> reference = CALENDAR_DEBUG_SUPPORTS.get(key);
             if (reference != null && reference.get() == this) CALENDAR_DEBUG_SUPPORTS.remove(key, reference);
@@ -4299,11 +4324,11 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
      * the sync action while the extra info is set, and the sync snackbar uses it as its text.
      */
     private void setHealthSyncUi(@StringRes final int textRes) {
-        final Context context = getContext();
+        final Context context = contextOrNull();
         if (context == null) return;
         final String text = context.getString(textRes);
         healthFetchHandler.post(() -> {
-            if (getDevice() == null || text.equals(healthSyncUiText)) return;
+            if (deviceOrNull() == null || text.equals(healthSyncUiText)) return;
             LOG.debug("Gear S3 sync UI: {}", text);
             healthSyncUiText = text;
             getDevice().setExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT, text);
@@ -4314,11 +4339,11 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     private void clearHealthSyncUi() {
-        final Context context = getContext();
+        final Context context = contextOrNull();
         if (context == null) return;
         healthFetchHandler.post(() -> {
             healthFetchHandler.removeCallbacks(healthSyncUiSafetyRunnable);
-            if (getDevice() == null) return;
+            if (deviceOrNull() == null) return;
             if (healthSyncUiText == null && getDevice().getExtraInfo(GB.DEVICE_EXTRA_SYNC_TEXT) == null) return;
             LOG.debug("Gear S3 sync UI cleared (was {})", healthSyncUiText);
             healthSyncUiText = null;
@@ -4680,7 +4705,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
 
     /** Samsung Health stores the last_sync_time the watch reports and echoes it back. */
     private void rememberWatchLastSyncTime(final Object value) {
-        if (!(value instanceof Number) || getDevice() == null) return;
+        if (!(value instanceof Number) || deviceOrNull() == null) return;
         final long lastSyncTime = ((Number) value).longValue();
         if (lastSyncTime < 0 || lastSyncTime == watchLastSyncTime()) return;
         GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
@@ -4689,7 +4714,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     private long watchLastSyncTime() {
-        if (getDevice() == null) return 0L;
+        if (deviceOrNull() == null) return 0L;
         return GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
                 .getLong(PREF_WATCH_LAST_SYNC_TIME, 0L);
     }
@@ -4699,7 +4724,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
      * watch; remember what the watch puts in its envelope so REQUEST_DATA matches it.
      */
     private void rememberWatchSyncEnvelope(final SapPedometerJsonProbe.Result result) {
-        if (getDevice() == null) return;
+        if (deviceOrNull() == null) return;
         final Object version = result.getTopLevel().get("version");
         final Object device = result.getTopLevel().get("device");
         if (!(version instanceof Number) || device == null || device == JSONObject.NULL) return;
@@ -4715,7 +4740,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     private Object watchSyncEnvelopeVersion() {
-        if (getDevice() == null) return null;
+        if (deviceOrNull() == null) return null;
         final String value = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
                 .getString(PREF_WATCH_ENVELOPE_VERSION, null);
         if (value == null) return null;
@@ -4727,7 +4752,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
     }
 
     private Object watchSyncEnvelopeDevice() {
-        if (getDevice() == null) return null;
+        if (deviceOrNull() == null) return null;
         return GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
                 .getString(PREF_WATCH_ENVELOPE_DEVICE, null);
     }
@@ -4809,7 +4834,7 @@ public class GearS3DeviceSupport extends AbstractBTBRDeviceSupport {
         disconnect();
         // Failure reporting must work even when a previous disconnect already removed the queue.
         // Publish after disconnect's NOT_CONNECTED update so reconnect is not overwritten.
-        if (!sapDispatchDisposed && getDevice() != null) {
+        if (!sapDispatchDisposed && deviceOrNull() != null) {
             getDevice().setUpdateState(GBDevice.State.WAITING_FOR_RECONNECT, getContext());
         }
     }

@@ -15,6 +15,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadows.ShadowContentResolver;
 
@@ -23,9 +24,11 @@ import java.util.List;
 
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Executes the real adapter's SQL predicates against synthetic ContactsContract tables. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 public class GearContactsSourceTest {
     private static final long RAW_ID = 700001;
     private static final String ENTERED = "202 555 0101", NORMALIZED = "+12025550101";

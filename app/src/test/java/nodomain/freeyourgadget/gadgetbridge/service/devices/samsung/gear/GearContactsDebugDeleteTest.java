@@ -11,6 +11,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadows.ShadowLooper;
 
@@ -44,9 +45,11 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Exercises the existing file generator and completion handlers without a phone address book or watch. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 public class GearContactsDebugDeleteTest {
     private Context context;
     private SharedPreferences preferences, devicePreferences;

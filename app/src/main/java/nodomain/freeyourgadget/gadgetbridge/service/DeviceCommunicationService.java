@@ -54,6 +54,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.core.app.ServiceCompat;
@@ -76,14 +77,17 @@ import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.GBException;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.HeartRateUtils;
+import nodomain.freeyourgadget.gadgetbridge.capabilities.loyaltycards.CatimaManager;
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.BluetoothConnectReceiver;
+import nodomain.freeyourgadget.gadgetbridge.externalevents.CalendarReceiver;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BLEScanService;
 import nodomain.freeyourgadget.gadgetbridge.service.receivers.AutoConnectIntervalReceiver;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
 import nodomain.freeyourgadget.gadgetbridge.util.GBPrefs;
 import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
+import nodomain.freeyourgadget.gadgetbridge.util.permissions.GBPermission;
 
 public class DeviceCommunicationService extends Service implements SharedPreferences.OnSharedPreferenceChangeListener {
     public static class DeviceStruct {
@@ -138,6 +142,13 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
 
     private DeviceSupportFactory mFactory;
     private final ArrayList<DeviceStruct> deviceStructs = new ArrayList<>(1);
+
+    /**
+     * The running service, so that {@link BLEScanService} can see the devices it is waiting
+     * for, including those the DeviceManager does not know yet, such as one being paired.
+     */
+    @Nullable
+    private static volatile DeviceCommunicationService instance;
     private final HashMap<String, ArrayList<Intent>> cachedNotifications = new HashMap<>();
     private DeviceReceiversManager deviceReceiversManager;
 
@@ -151,6 +162,9 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
     private final PendingSleepAsAndroidAction pendingSleepAsAndroidAction = new PendingSleepAsAndroidAction();
     private boolean allowBluetoothIntentApi = false;
     private boolean reconnectViaScan = GBPrefs.RECONNECT_SCAN_DEFAULT;
+    private boolean previousProcessFailed = false;
+
+    private static final long RESTART_RECONNECT_MIN_INTERVAL_MS = 10 * 60 * 1000L;
 
     private final String API_LEGACY_COMMAND_BLUETOOTH_CONNECT = "nodomain.freeyourgadget.gadgetbridge.BLUETOOTH_CONNECT";
     private final String API_LEGACY_COMMAND_BLUETOOTH_DISCONNECT = "nodomain.freeyourgadget.gadgetbridge.BLUETOOTH_DISCONNECT";
@@ -247,7 +261,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (GBDevice.ACTION_DEVICE_CHANGED.equals(action)) {
-                GBDevice device = intent.getParcelableExtra(GBDevice.EXTRA_DEVICE);
+                final GBDevice device = intent.getParcelableExtra(GBDevice.EXTRA_DEVICE);
                 if (device == null) {
                     // Should never happen
                     LOG.error("Got ACTION_DEVICE_CHANGED without device");
@@ -260,6 +274,8 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                     cachedStruct.setDevice(device);
                     DeviceCoordinator newCoordinator = device.getDeviceCoordinator();
                     cachedStruct.setCoordinator(newCoordinator);
+                } else {
+                    LOG.trace("Got null struct for changed device {}", device);
                 }
                 updateReceiversState();
 
@@ -274,19 +290,23 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                     sendDeviceConnectedBroadcast(device.getAddress());
                     sendCachedNotifications(device);
                     sendPendingSleepAsAndroidAction(device);
+                    new CatimaManager(DeviceCommunicationService.this).autoSync(device);
                 } else if (subject == GBDevice.DeviceUpdateSubject.DEVICE_STATE && (device.getState() == GBDevice.State.SCANNED)) {
                     sendDeviceAPIBroadcast(device.getAddress(), API_LEGACY_ACTION_DEVICE_SCANNED);
+                }
+            } else if (CatimaManager.ACTION_LOYALTY_CARDS_REFRESH_OBSERVER.equals(action)) {
+                deviceReceiversManager.refreshCatimaContentObserver();
+            } else if (GBPermission.ACTION_PERMISSIONS_GRANTED.equals(action)) {
+                final List<String> permissions = intent.getStringArrayListExtra(GBPermission.EXTRA_PERMISSIONS);
+                if (permissions != null) {
+                    onPermissionsGranted(permissions);
                 }
             } else if (BLEScanService.EVENT_DEVICE_FOUND.equals(action)) {
                 String deviceAddress = intent.getStringExtra(BLEScanService.EXTRA_DEVICE_ADDRESS);
 
-                GBDevice target = GBApplication
-                        .app()
-                        .getDeviceManager()
-                        .getDeviceByAddress(deviceAddress);
-
+                final GBDevice target = getScannedDevice(deviceAddress);
                 if (target == null) {
-                    LOG.error("onReceive: device not found");
+                    LOG.error("onReceive: device {} not found", deviceAddress);
                     return;
                 }
 
@@ -326,10 +346,30 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                     return;
                 }
 
-                connectToDevice(target, false);
+                if (target.getDeviceCoordinator().usesRotatingAddress()) {
+                    final String foundAddress = intent.getStringExtra(BLEScanService.EXTRA_FOUND_ADDRESS);
+                    LOG.debug("Found {} at {}", deviceAddress, foundAddress);
+                    target.setVolatileAddress(foundAddress);
+                }
+
+                connectToDevice(target, false, true);
             }
         }
     };
+
+    private void onPermissionsGranted(final List<String> permissions) {
+        LOG.info("Permissions granted: {}", permissions);
+        // Some permissions are checked when registering the receivers
+        updateReceiversState();
+        if (permissions.contains(GBPermission.GADGETBRIDGE_NOTIFICATIONS.name())) {
+            // Show the service notification right away
+            GB.updateNotification(GBApplication.app().getDeviceManager().getSelectedDevices(), this);
+        }
+        if (permissions.contains(GBPermission.BLUETOOTH.name())) {
+            // Without the Bluetooth permission, the service did not start in the foreground
+            startForeground();
+        }
+    }
 
     private void updateReceiversState() {
         boolean enableReceivers = false;
@@ -363,6 +403,8 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         IntentFilter localFilter = new IntentFilter();
         localFilter.addAction(GBDevice.ACTION_DEVICE_CHANGED);
         localFilter.addAction(BLEScanService.EVENT_DEVICE_FOUND);
+        localFilter.addAction(CatimaManager.ACTION_LOYALTY_CARDS_REFRESH_OBSERVER);
+        localFilter.addAction(GBPermission.ACTION_PERMISSIONS_GRANTED);
         //noinspection deprecation
         LocalBroadcastManager.getInstance(this).registerReceiver(mReceiver, localFilter);
     }
@@ -384,6 +426,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
 
     @Override
     public void onCreate() {
+        instance = this;
         LOG.debug("DeviceCommunicationService is being created");
         super.onCreate();
         logLastExitReason();
@@ -428,9 +471,55 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                 LOG.info("Previous process exit: reason={} status={} importance={} at {} ({})",
                         exit.getReason(), exit.getStatus(), exit.getImportance(),
                         new Date(exit.getTimestamp()), exit.getDescription());
+                previousProcessFailed = switch (exit.getReason()) {
+                    case ApplicationExitInfo.REASON_CRASH,
+                         ApplicationExitInfo.REASON_CRASH_NATIVE,
+                         ApplicationExitInfo.REASON_ANR -> true;
+                    default -> false;
+                };
             }
         } catch (final Exception e) {
             LOG.warn("Failed to read the previous process exit reason", e);
+        }
+    }
+
+    private void reconnectAfterRestart() {
+        if (previousProcessFailed) {
+            LOG.warn("Not reconnecting after restart, the previous process crashed");
+            return;
+        }
+        if (!hasPrefs()) {
+            LOG.warn("Not reconnecting after restart, no prefs");
+            return;
+        }
+        final GBPrefs prefs = getPrefs();
+        if (!prefs.getBoolean(GBPrefs.AUTO_CONNECT_BLUETOOTH, false)) {
+            LOG.info("Not reconnecting after restart, auto-connect is disabled");
+            return;
+        }
+        // Avoid crash -> restart loops
+        final long now = System.currentTimeMillis();
+        final long lastReconnect = prefs.getLong(GBPrefs.LAST_RESTART_RECONNECT_TS, 0);
+        if (lastReconnect <= now && now - lastReconnect < RESTART_RECONNECT_MIN_INTERVAL_MS) {
+            LOG.warn("Not reconnecting after restart, the last restart reconnect was at {}", new Date(lastReconnect));
+            return;
+        }
+        prefs.getPreferences().edit().putLong(GBPrefs.LAST_RESTART_RECONNECT_TS, now).apply();
+
+        final Set<String> lastDeviceAddresses = prefs.getStringSet(GBPrefs.LAST_DEVICE_ADDRESSES, Collections.emptySet());
+        for (final GBDevice device : GBApplication.app().getDeviceManager().getDevices()) {
+            if (!lastDeviceAddresses.contains(device.getAddress())) {
+                continue;
+            }
+            if (!prefs.getAutoReconnect(device)) {
+                LOG.debug("Not reconnecting to {} after restart, auto-reconnect is disabled", device);
+                continue;
+            }
+            if (getDeviceStructOrNull(device) != null) {
+                continue;
+            }
+            LOG.info("Reconnecting to {} after restart", device);
+            connectToDevice(device, false, false);
         }
     }
 
@@ -452,6 +541,43 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         }
     }
 
+    /**
+     * The devices this service is waiting to find in a scan.
+     */
+    @NonNull
+    public static List<GBDevice> getDevicesWaitingForScan() {
+        final DeviceCommunicationService service = instance;
+        if (service == null) {
+            return Collections.emptyList();
+        }
+        final List<GBDevice> devices = new ArrayList<>();
+        for (final DeviceStruct struct : service.deviceStructs) {
+            final GBDevice device = struct.getDevice();
+            if (device != null && device.getState() == GBDevice.State.WAITING_FOR_SCAN) {
+                devices.add(device);
+            }
+        }
+        return devices;
+    }
+
+    /**
+     * Prefers this service's own copy of the device, the one it is connecting, over the
+     * DeviceManager's, which does not exist yet while the device is being paired.
+     */
+    @Nullable
+    private GBDevice getScannedDevice(@Nullable final String address) {
+        if (address == null) {
+            return null;
+        }
+        for (final DeviceStruct struct : deviceStructs) {
+            final GBDevice device = struct.getDevice();
+            if (device != null && device.getAddress().equals(address)) {
+                return device;
+            }
+        }
+        return GBApplication.app().getDeviceManager().getDeviceByAddress(address);
+    }
+
     private DeviceStruct createDeviceStruct(GBDevice target) {
         DeviceStruct registeredStruct = new DeviceStruct();
         registeredStruct.setDevice(target);
@@ -460,7 +586,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         return registeredStruct;
     }
 
-    private void connectToDevice(@Nullable final GBDevice device, final boolean firstTime) {
+    private void connectToDevice(@Nullable final GBDevice device, final boolean firstTime, final boolean fromScan) {
         final List<GBDevice> gbDevs = new ArrayList<>(2);
         final boolean fromExtra;
 
@@ -500,6 +626,9 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
             final String deviceAddress = gbDevice.getAddress();
 
             LOG.debug("Will attempt to connect to {}", gbDevice);
+            final GBDevice.State stateBeforeConnect = gbDevice.getState();
+            final boolean automaticReconnect = stateBeforeConnect == GBDevice.State.WAITING_FOR_RECONNECT ||
+                    stateBeforeConnect == GBDevice.State.WAITING_FOR_SCAN;
 
             if (!gbDevice.getDeviceCoordinator().isConnectable()) {
                 // we cannot connect to beacons, skip this device
@@ -535,10 +664,34 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                 continue;
             }
 
+            final DeviceCoordinator.ConnectionType connectionType = gbDevice.getDeviceCoordinator().getConnectionType();
+            if ((connectionType.usesBluetoothLE() || connectionType.usesBluetoothClassic()) && !GBPermission.BLUETOOTH.isGranted(this)) {
+                LOG.warn("connectToDevice - {} skipped, Bluetooth permission not granted", deviceAddress);
+                continue;
+            }
+
             DeviceStruct registeredStruct = getDeviceStructOrNull(gbDevice);
             if (registeredStruct == null) {
                 LOG.debug("connectToDevice - {} create new device struct", deviceAddress);
                 registeredStruct = createDeviceStruct(gbDevice);
+            }
+
+            final DeviceCoordinator coordinator = gbDevice.getDeviceCoordinator();
+            if (coordinator.usesRotatingAddress() && !fromScan) {
+                // Also on the first connection: the address the device was paired with may
+                // already have rotated away.
+                final boolean hasReconnectFilters = !coordinator.createReconnectScanFilters(gbDevice).isEmpty();
+                if (hasReconnectFilters && !gbDevice.isConnected() && !gbDevice.isConnecting()) {
+                    LOG.debug("connectToDevice - {} uses a rotating address, waiting for scan (firstTime={})",
+                            deviceAddress, firstTime);
+                    gbDevice.setUpdateState(GBDevice.State.WAITING_FOR_SCAN, this);
+                    startService(new Intent(this, BLEScanService.class).setAction(BLEScanService.COMMAND_SCAN_DEVICE));
+                    continue;
+                }
+                if (!hasReconnectFilters) {
+                    LOG.warn("connectToDevice - {} uses a rotating address, but has no reconnect scan filters; connecting directly",
+                            deviceAddress);
+                }
             }
 
             try {
@@ -578,6 +731,8 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                     LOG.debug("connectToDevice - create new device support for {} ({})", deviceAddress, gbDevice.getType());
                     deviceSupport = mFactory.createDeviceSupport(gbDevice);
                     LOG.debug("connectToDevice - created {} for {}", deviceSupport != null ? deviceSupport.getClass().getSimpleName() : "(null)", deviceAddress);
+                    // The struct might still contain the device from the previous support, which stays NOT_CONNECTED
+                    registeredStruct.setDevice(gbDevice);
                     registeredStruct.setDeviceSupport(deviceSupport);
                 }
 
@@ -588,7 +743,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                             connected = deviceSupport.connectFirstTime();
                         } else {
                             deviceSupport.setAutoReconnect(autoReconnect);
-                            deviceSupport.setScanReconnect(reconnectViaScan);
+                            deviceSupport.setScanReconnect(reconnectViaScan || coordinator.usesRotatingAddress());
                             if (BuildConfig.DEBUG) {
                                 connected = stressTestConnect(deviceSupport);
                             } else {
@@ -610,6 +765,8 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                     final BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
                     if (adapter == null) {
                         GB.toast(this, getString(R.string.bluetooth_is_not_supported_), Toast.LENGTH_SHORT, GB.WARN);
+                    } else if (!adapter.isEnabled() && automaticReconnect) {
+                        LOG.warn("connectToDevice - {} Bluetooth is disabled", deviceAddress);
                     } else if (!adapter.isEnabled()) {
                         GB.toast(this, getString(R.string.bluetooth_is_disabled_), Toast.LENGTH_SHORT, GB.WARN);
                     } else {
@@ -628,10 +785,8 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
     @Override
     public synchronized int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            // The system restarting the service after the process died: reconnect what was
-            // connected then, as the notification's reconnect action does.
-            LOG.info("no intent, reconnecting");
-            connectToDevice(null, false);
+            LOG.info("no intent");
+            reconnectAfterRestart();
             return START_STICKY;
         }
 
@@ -651,7 +806,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         switch (action) {
             case ACTION_CONNECT:
                 boolean firstTime = intent.getBooleanExtra(EXTRA_CONNECT_FIRST_TIME, false);
-                connectToDevice(targetDevice, firstTime);
+                connectToDevice(targetDevice, firstTime, false);
                 break;
             default:
                 ArrayList<GBDevice> targetedDevices = new ArrayList<>();
@@ -701,7 +856,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                     try {
                         handleAction(intent, action, device1);
                     } catch (DeviceNotFoundException e) {
-                        LOG.warn("exception in onStartCommand", e);
+                        LOG.warn("Failed to find device in onStartCommand: {}", device1);
                     } catch (Exception e) {
                         LOG.error("An exception was raised while handling the action {} for the device {}: ", action, device1, e);
                     }
@@ -716,7 +871,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
             try {
                 removeDeviceSupport(device);
             } catch (DeviceNotFoundException e) {
-                LOG.error("Trying to disconnect unknown device: ", e);
+                LOG.error("Failed to find device in handleAction to disconnect: {}", device);
             }
             device.setState(GBDevice.State.NOT_CONNECTED);
             device.sendDeviceUpdateIntent(this);
@@ -746,19 +901,18 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         struct.setDeviceSupport(null);
     }
 
-    private DeviceStruct getDeviceStructOrNull(GBDevice device) {
-        DeviceStruct deviceStruct = null;
+    private DeviceStruct getDeviceStructOrNull(@NonNull final GBDevice device) {
         try {
-            deviceStruct = getDeviceStruct(device);
+            return getDeviceStruct(device);
         } catch (DeviceNotFoundException e) {
-            LOG.warn("exception in getDeviceStructOrNull", e);
+            LOG.trace("exception in getDeviceStructOrNull", e);
         }
-        return deviceStruct;
+        return null;
     }
 
     public DeviceStruct getDeviceStruct(GBDevice device) throws DeviceNotFoundException {
         if (device == null) {
-            throw new DeviceNotFoundException("null");
+            throw new DeviceNotFoundException("device is null");
         }
         for (DeviceStruct struct : deviceStructs) {
             if (struct.getDevice().equals(device)) {
@@ -873,7 +1027,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                 handleAction(notifCache.remove(0), ACTION_NOTIFICATION, device);
             }
         } catch (DeviceNotFoundException e) {
-            LOG.error("Error while sending cached notifications to {}", device.getAliasOrName(), e);
+            LOG.warn("Failed to find device in sendCachedNotifications: {}", device);
         }
     }
 
@@ -924,7 +1078,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         if (!pendingSleepAsAndroidAction.store(intent, device.getAddress())) {
             if (!connectInFlight && pendingSleepAsAndroidAction.wakes(saaAction)) {
                 LOG.info("Connecting to {}, Sleep as Android is looking for it", device.getAliasOrName());
-                connectToDevice(device, false);
+                connectToDevice(device, false, false);
                 return;
             }
             LOG.debug("Dropping Sleep as Android action {}, {} is not connected", saaAction, device.getAliasOrName());
@@ -937,7 +1091,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         }
 
         LOG.info("Connecting to {} to replay Sleep as Android action {}", device.getAliasOrName(), saaAction);
-        connectToDevice(device, false);
+        connectToDevice(device, false, false);
     }
 
     private void sendPendingSleepAsAndroidAction(final GBDevice device) {
@@ -963,6 +1117,9 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
 
     @Override
     public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+        }
         if (hasPrefs()) {
             getPrefs().getPreferences().unregisterOnSharedPreferenceChangeListener(this);
         }
@@ -984,7 +1141,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
             try {
                 removeDeviceSupport(device);
             } catch (DeviceNotFoundException e) {
-                LOG.warn("exception in onDestroy", e);
+                LOG.warn("Failed to find device in onDestroy: {}", device);
             }
         }
         GB.removeNotification(GB.NOTIFICATION_ID, this); // need to do this because the updated notification won't be cancelled when service stops

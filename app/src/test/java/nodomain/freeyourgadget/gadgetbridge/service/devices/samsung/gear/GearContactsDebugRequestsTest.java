@@ -18,6 +18,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowContentResolver;
@@ -63,9 +64,11 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.Sap
 
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Exercises the actual scan, encoder and completion path with synthetic provider rows. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearContactsDebugRequestsTest {
     private static final String ADDRESS = "00:11:22:33:44:55";

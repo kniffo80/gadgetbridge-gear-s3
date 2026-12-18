@@ -23,7 +23,6 @@ import android.app.PendingIntent;
 import android.app.NotificationManager;
 import android.Manifest;
 import android.content.pm.PackageManager;
-import android.companion.CompanionDeviceManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -43,6 +42,7 @@ import nodomain.freeyourgadget.gadgetbridge.BuildConfig;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.FindPhoneActivity;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.util.CompanionDeviceUtil;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
 import nodomain.freeyourgadget.gadgetbridge.util.FindPhoneSession;
 
@@ -53,7 +53,7 @@ public class GBDeviceEventFindPhone extends GBDeviceEvent {
     public String sessionToken;
 
     @Override
-    public void evaluate(final Context context, final GBDevice device) {
+    public void evaluate(@NonNull final Context context, @NonNull final GBDevice device) {
         if (sessionToken != null && !FindPhoneSession.INSTANCE.current(sessionToken)) return;
         LOG.info("Got GBDeviceEventFindPhone: {}", this.event);
         switch (this.event) {
@@ -106,8 +106,7 @@ public class GBDeviceEventFindPhone extends GBDeviceEvent {
     @RequiresApi(Build.VERSION_CODES.Q)
     private void handleGBDeviceEventFindPhoneStartNotification(final Context context, final boolean ring) {
         LOG.info("Got handleGBDeviceEventFindPhoneStartNotification");
-        final CompanionDeviceManager manager = (CompanionDeviceManager) context.getSystemService(Context.COMPANION_DEVICE_SERVICE);
-        final boolean associated = manager != null && !manager.getAssociations().isEmpty();
+        final boolean associated = !CompanionDeviceUtil.getCompanionAssociations(context).isEmpty();
         final boolean owned = sessionToken != null;
         LOG.info("Find Phone launch prerequisites: owned={} companionAssociation={} notificationsEnabled={}",
                 owned, associated, NotificationManagerCompat.from(context).areNotificationsEnabled());

@@ -9,9 +9,10 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 public class SamsungMessagingMediaTest {
     private final Person self = new Person.Builder().setName("Me").setKey("self-key").build();
     private final Person remote = new Person.Builder().setName("Contact").setKey("remote-key").build();

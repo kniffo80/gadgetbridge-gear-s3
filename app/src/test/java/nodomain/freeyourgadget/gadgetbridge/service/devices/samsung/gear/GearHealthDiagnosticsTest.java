@@ -6,6 +6,7 @@ import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
 
 import java.lang.reflect.Field;
@@ -29,9 +30,11 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.*;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Synthetic encrypted RX and deliberately stalled diagnostics; no Bluetooth or private data. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearHealthDiagnosticsTest {
     private final List<GearHealthDiagnostics> workers = new ArrayList<>();

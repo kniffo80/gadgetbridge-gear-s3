@@ -3,6 +3,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -15,8 +16,10 @@ import nodomain.freeyourgadget.gadgetbridge.model.ActivityKind;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 public class SapPedometerJsonProbeCompressedTest {
     @Test
     public void parsesV501Base64GzipCommonSyncBody() throws Exception {

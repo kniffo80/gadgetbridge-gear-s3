@@ -14,7 +14,7 @@ import static org.junit.Assert.assertNull;
 import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 23, application = GBTestApplication.class)
+@Config(sdk = 24, application = GBTestApplication.class)
 public class MusicSpecParcelTest {
     @Test public void boundedArtworkAndMetadataSurviveParcelRoundTrip() {
         final MusicSpec source = new MusicSpec("Artist", "Album", "Title", 123, 10, 2, new byte[] {1, 2, 3});

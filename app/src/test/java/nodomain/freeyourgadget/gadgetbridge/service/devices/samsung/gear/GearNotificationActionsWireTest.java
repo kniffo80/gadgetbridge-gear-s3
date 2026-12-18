@@ -14,9 +14,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.SapNotificationServiceCodec;
 
 import static org.junit.Assert.*;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 public class GearNotificationActionsWireTest {
     @Test
     public void attr41KeepsComposerIdAndCurrentSequenceReplyResolvesNewestHandle() throws Exception {

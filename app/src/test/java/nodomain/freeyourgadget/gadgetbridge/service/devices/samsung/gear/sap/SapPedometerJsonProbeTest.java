@@ -12,9 +12,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 // Robolectric: CommonSync bodies are base64(gzip) via android.util.Base64.
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 public class SapPedometerJsonProbeTest {
     @Test
     public void decodesUtf8AndIdentifiesGearSyncCommand() {

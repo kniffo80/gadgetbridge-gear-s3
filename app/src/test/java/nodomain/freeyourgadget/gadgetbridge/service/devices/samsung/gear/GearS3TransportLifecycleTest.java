@@ -42,10 +42,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Queue lifetime regressions; no Bluetooth, event contents, or physical watch state. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearS3TransportLifecycleTest {
     private GearS3DeviceSupport support;

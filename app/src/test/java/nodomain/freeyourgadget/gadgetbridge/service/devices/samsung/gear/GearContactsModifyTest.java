@@ -17,6 +17,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowContentResolver;
@@ -57,9 +58,11 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.samsung.gear.sap.Sap
 
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Actual production scan/transfer path; reserved synthetic numbers only. No debug authorization. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearContactsModifyTest {
     private static final String SNAPSHOT = "samsung_gear_contacts_acknowledged_snapshot_v1";

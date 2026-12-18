@@ -41,10 +41,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Actual framed socket RX and serialized dispatcher, without Bluetooth or private captures. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearS3ServiceControlResponseTest {
     private GearS3DeviceSupport support;

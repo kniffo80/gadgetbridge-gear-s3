@@ -116,6 +116,22 @@ public class DBHelper {
         return false;
     }
 
+
+    /// @returns {@code false} if the column already exists
+    public static boolean addColumnIfNotExist(@NonNull String tableName,
+                                              @NonNull String columName,
+                                              @NonNull String columnSpec,
+                                              @NonNull SQLiteDatabase db) {
+        if (existsColumn(tableName, columName, db)) {
+            return false;
+        }
+
+        final String statement = "ALTER TABLE \"" + tableName + "\" ADD COLUMN \""
+            + columName + "\" " + columnSpec + ";";
+        db.execSQL(statement);
+        return true;
+    }
+
     /**
      * Looks up the user entity in the database. If a user exists already, it will
      * be updated with the current preferences values. If no user exists yet, it will
@@ -314,6 +330,17 @@ public class DBHelper {
         return true;
     }
 
+    /**
+     * Returns the volatile address to save, or null for a device with a rotating address.
+     */
+    @Nullable
+    private static String getSavedVolatileAddress(final GBDevice gbDevice) {
+        if (gbDevice.getDeviceCoordinator().usesRotatingAddress()) {
+            return null;
+        }
+        return gbDevice.getVolatileAddress();
+    }
+
     private static boolean isEqual(DeviceAttributes attr, GBDevice gbDevice) {
         if (!Objects.equals(attr.getFirmwareVersion1(), gbDevice.getFirmwareVersion())) {
             return false;
@@ -321,7 +348,7 @@ public class DBHelper {
         if (!Objects.equals(attr.getFirmwareVersion2(), gbDevice.getFirmwareVersion2())) {
             return false;
         }
-        if (!Objects.equals(attr.getVolatileIdentifier(), gbDevice.getVolatileAddress())) {
+        if (!Objects.equals(attr.getVolatileIdentifier(), getSavedVolatileAddress(gbDevice))) {
             return false;
         }
         return true;
@@ -341,6 +368,15 @@ public class DBHelper {
             return devices.get(0);
         }
         return null;
+    }
+
+    @Nullable
+    public static User findUser(@NonNull final DaoSession session) {
+        final List<User> users = session.getUserDao().loadAll();
+        if (users.isEmpty()) {
+            return null;
+        }
+        return users.get(0);
     }
 
     public static void updateDeviceMacAddress(final DaoSession session, final String oldAddress, final String newAddress) {
@@ -479,7 +515,7 @@ public class DBHelper {
         attributes.setValidFromUTC(now.getTime());
         attributes.setFirmwareVersion1(gbDevice.getFirmwareVersion());
         attributes.setFirmwareVersion2(gbDevice.getFirmwareVersion2());
-        attributes.setVolatileIdentifier(gbDevice.getVolatileAddress());
+        attributes.setVolatileIdentifier(getSavedVolatileAddress(gbDevice));
         DeviceAttributesDao attributesDao = session.getDeviceAttributesDao();
         attributesDao.insert(attributes);
 

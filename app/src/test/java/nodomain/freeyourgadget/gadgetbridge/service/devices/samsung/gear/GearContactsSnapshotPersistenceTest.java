@@ -8,6 +8,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 
 import java.util.ArrayList;
@@ -18,8 +19,10 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 @RunWith(RobolectricTestRunner.class)
+@Config(application = GBTestApplication.class)
 public class GearContactsSnapshotPersistenceTest {
     private SharedPreferences gearA, gearB;
 

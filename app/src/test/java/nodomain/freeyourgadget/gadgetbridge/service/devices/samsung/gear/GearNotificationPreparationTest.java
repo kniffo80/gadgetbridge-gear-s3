@@ -27,10 +27,11 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.robolectric.Shadows.shadowOf;
+import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
 
 /** Exercises the actual worker, main-Handler callback, SAP dispatch and fail/cleanup paths. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, manifest = Config.NONE)
+@Config(application = GBTestApplication.class, sdk = 28, manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class GearNotificationPreparationTest {
     private GearS3DeviceSupport support;
